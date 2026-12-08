@@ -1,13 +1,14 @@
 import { Effect } from "effect";
 import type { ConnectorSystem } from "jive-abstract-connector";
 import { classifier } from "jive-abstract-connector-classifier";
+import { typeSafeIdentity } from "../client/index";
 import { classify, failure, models } from "./typesafe";
 
 const readOnly = () => Effect.succeed({ status: "refused" as const, reason: "TypeSafe manages its own models" });
 const acceptsId = (id: string, immutableIds: ReadonlyArray<string> | null) => immutableIds === null || immutableIds.includes(id);
 
 export const system: ConnectorSystem<readonly [typeof classifier], string> = {
-  system: "typesafe",
+  system: typeSafeIdentity.system,
   exchange: Effect.fn("TypeSafe.exchange")(function* ({ blob }) {
     if (!/^[!-~]+$/.test(blob)) return yield* Effect.fail(failure("TypeSafe requires an API key", "credential"));
     yield* models(blob);

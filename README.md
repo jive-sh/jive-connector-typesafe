@@ -4,7 +4,7 @@ A Convex component that serves the Jive `classifier` provider using TypeSafe Sys
 
 ## Live use
 
-Mount `jive-connector-classifier-typesafe/convex.config.js` and pass the server's `CONNECTION_KEY` in the component environment. Install the connector in the organization and provision a connection with the organization's existing TypeSafe key through an approved import flow. The component's `connection.connect` action verifies a supplied key using TypeSafe model discovery before sealing it. A workflow binding grants `classify` on the desired model, for example `jev-latest`. The typed client ships in `jive-abstract-connector-classifier/client/index.ts`.
+Mount `jive-connector-classifier-typesafe/convex.config.js` and pass the server's `CONNECTION_KEY` in the component environment. Install the connector in the organization using its exported `typeSafeIdentity` and provision a connection with the organization's existing TypeSafe key through an approved import flow. The component's `connection.connect` action verifies a supplied key using TypeSafe model discovery before sealing it. A workflow binding grants `classify` on the desired model, for example `jev-latest`. The typed client ships in `jive-abstract-connector-classifier/client/index.ts`.
 
 TypeSafe documents bearer keys. The organization needs an approved way to move its existing key into the connector. Revocation happens in the TypeSafe console. When model discovery returns 401 for the revoked key, the component can forget the connection and its grants.
 
