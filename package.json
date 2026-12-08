@@ -1,0 +1,55 @@
+{
+  "$schema": "./package.schema.json",
+  "name": "jive-connector-classifier-typesafe",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "jive:cicd:get-config": "jive-connector-classifier cicd get-config",
+    "jive:cicd:build": "jive-connector-classifier cicd build",
+    "jive:cicd:audit": "jive-connector-classifier cicd audit && bun test test",
+    "jive:cicd:deploy:plan": "jive-connector-classifier cicd deploy-plan",
+    "jive:cicd:upload-artifacts": "jive-connector-classifier cicd upload-artifacts",
+    "jive:cicd:deploy": "jive-connector-classifier cicd deploy",
+    "codegen": "jive-connector-classifier codegen",
+    "dev": "jive-connector-classifier dev"
+  },
+  "peerDependencies": {
+    "convex": "^1.48.0"
+  },
+  "devDependencies": {
+    "convex": "1.51.0",
+    "typescript": "^5.9.3",
+    "@types/bun": "^1.4.4",
+    "convex-test": "0.0.75"
+  },
+  "jive": {
+    "cicd": {
+      "deploy": {
+        "verb": "Publish Tag",
+        "branches": {
+          "main": [
+            "latest"
+          ]
+        },
+        "previews": false,
+        "sequentially": true
+      },
+      "runsOnPullRequests": true,
+      "runsOn": "ubuntu-latest",
+      "requiredSecrets": [
+        "NPM_TOKEN"
+      ]
+    }
+  },
+  "description": "A Jive connector that serves classification requests through TypeSafe System One.",
+  "dependencies": {
+    "effect": "4.1.7",
+    "jive-abstract-connector": "0.9.0",
+    "jive-abstract-connector-classifier": "0.1.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

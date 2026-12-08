@@ -1,0 +1,62 @@
+name: CI/CD Pipeline
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+# A reusable workflow can only reduce the caller's permissions; the deploy job needs id-token:write for npm
+# trusted publishing, so the caller grants it here.
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  pipeline:
+    if: github.ref_name != 'ci/classifier'
+    name: Pipeline
+    uses: jive-sh/jive/.github/workflows/reusable-pipeline.yml@main
+    secrets: inherit
+
+  bootstrap-audit:
+    name: Build and audit before the provider release
+    if: github.ref_name == 'ci/classifier' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: connector
+      - uses: actions/checkout@v7
+        with:
+          repository: jive-sh/jive-abstract-connector-classifier
+          ref: 2e71e7dc5e17c092806e04e75c1a0fcccb951e59
+          path: provider
+      - uses: oven-sh/setup-bun@v2
+      - name: Build the provider package
+        working-directory: provider
+        run: |
+          bun install --frozen-lockfile
+          bun run jive:cicd:build
+      - name: Build, audit, and test the connector
+        working-directory: connector
+        run: |
+          bun add "jive-abstract-connector-classifier@file:$GITHUB_WORKSPACE/provider/dist/base"
+          bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd get-config
+          if [ ! -f src/component/_generated/component.ts ]; then
+            bun ../provider/src/entrypoints/jive-connector-classifier.ts codegen
+          fi
+          bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd build
+          bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd audit
+          bun test test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: generated-component
+          path: connector/src/component/_generated/
+          if-no-files-found: ignore
