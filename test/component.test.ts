@@ -41,13 +41,16 @@ const classify = (id = model) => t.action(action("classifiers:classify"), { conn
 beforeEach(async () => {
   requests = [];
   classifyResponse = () => Response.json(fixture);
-  fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (input, request) => {
+  const fakeFetch = async (input: Parameters<typeof fetch>[0], request?: Parameters<typeof fetch>[1]) => {
     const url = String(input);
     requests.push({ url, request });
     if (url === "https://api.typesafe.ai/v1/models") return Response.json({ models: [{ name: model }] });
     if (url === "https://api.typesafe.ai/v1/systemone") return classifyResponse();
     throw new Error("unexpected fetch in the fake TypeSafe test");
-  });
+  };
+  fetchSpy = spyOn(globalThis, "fetch").mockImplementation(Object.assign(fakeFetch, {
+    preconnect: () => { throw new Error("unexpected preconnect in the fake TypeSafe test"); },
+  }));
   process.env["CONNECTION_KEY"] = `1:${btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))}`;
   t = convexTest(schema, modules);
   const result = await t.action(action("connection:connect"), { organization: caller.organization, reach: [model], blob: key });
