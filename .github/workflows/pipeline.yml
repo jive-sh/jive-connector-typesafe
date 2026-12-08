@@ -46,7 +46,14 @@ jobs:
       - name: Build, audit, and test the connector
         working-directory: connector
         run: |
-          bun add "jive-abstract-connector-classifier@file:$GITHUB_WORKSPACE/provider/dist/base"
+          (cd ../provider/dist/base && bun pm pack --quiet --filename "$RUNNER_TEMP/classifier-provider.tgz")
+          bun -e 'const archive = Bun.file(process.env.RUNNER_TEMP + "/classifier-provider.tgz"); Bun.serve({ hostname: "127.0.0.1", port: 39475, fetch: () => new Response(archive) });' &
+          package_server_pid=$!
+          echo "Provider package server PID $package_server_pid"
+          trap 'kill "$package_server_pid"' EXIT
+          package_url="http://127.0.0.1:39475/classifier-provider.tgz"
+          curl --fail --silent --retry 5 --retry-connrefused --output /dev/null "$package_url"
+          bun add "jive-abstract-connector-classifier@$package_url"
           bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd get-config
           bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd build
           bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd audit
