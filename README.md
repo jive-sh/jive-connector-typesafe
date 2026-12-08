@@ -1,0 +1,1 @@
+# jive-connector-classifier-typesafe
