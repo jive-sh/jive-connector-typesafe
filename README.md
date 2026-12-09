@@ -1,13 +1,90 @@
-# TypeSafe classification connector
+# jive-connector-typesafe
 
-A Convex component that serves the Jive `classifier` provider using TypeSafe System One. Each organization connection holds its own sealed TypeSafe API key. A workflow calls `classifiers.classify` with the bound model id and its `classify` permission. The connector uses the long-context System One header. The credential stays in the component.
+The Jive connector for [TypeSafe AI](https://typesafe.ai) accounts. With one TypeSafe API key, an organization's
+workflows can ask TypeSafe System One models, such as Jev, to classify text: yes-or-no questions and choices among
+labels, several in one call.
 
-## Live use
+The connector is a Convex component that an organization's Jive server mounts. It keeps the API key sealed inside the
+component, so a workflow never sees it. It runs a classification only when the workflow's binding grants `classify` on
+that model, and it refuses an answer that would echo the key back. Every classifier connector implements the
+`classifier` provider from `jive-abstract-resource-provider-classifier`, so a workflow step asks a classifier the same way
+whichever system serves it.
 
-Mount `jive-connector-classifier-typesafe/convex.config.js` and pass the server's `CONNECTION_KEY` in the component environment. Install the connector in the organization using its exported `typeSafeIdentity` and provision a connection with the organization's existing TypeSafe key through an approved import flow. The component's `connection.connect` action verifies a supplied key using TypeSafe model discovery before sealing it. A workflow binding grants `classify` on the desired model, for example `jev-latest`. The typed client ships in `jive-abstract-connector-classifier/client/index.ts`.
+## Install
 
-TypeSafe documents bearer keys. The organization needs an approved way to move its existing key into the connector. Revocation happens in the TypeSafe console. When model discovery returns 401 for the revoked key, the component can forget the connection and its grants.
+Add the dependency and mount the component in the server's `convex.config.ts`:
+
+```sh
+bun add jive-connector-typesafe
+```
+
+```ts
+import { defineApp } from "convex/server";
+import { v } from "convex/values";
+import typesafe from "jive-connector-typesafe/convex.config.js";
+
+const app = defineApp({ env: { CONNECTION_KEY: v.optional(v.string()) } });
+app.use(typesafe, { name: "classifierTypesafe", env: { CONNECTION_KEY: app.env.CONNECTION_KEY } });
+
+export default app;
+```
+
+The component is named `classifierTypesafe`, which is also its mount name when `name` is left out. Pass the server's
+`CONNECTION_KEY` in the component's environment: the component seals the API key with it. An organization lists the
+connector with its exported identity, `typeSafeIdentity` from `jive-connector-typesafe`.
+
+## Signing in: requested resources
+
+The new-session selection starts unchecked. Checking a resource type requests every permission it declares.
+`connection.request({ requested })` previews the credential and its access before sign-in. When the page passes
+`replacing`, Jive reads the earlier connection and adds the names of resources the new sign-in would drop.
+
+| Provider | Resource type | Permissions | TypeSafe credential |
+| --- | --- | --- | --- |
+| `classifier` | `classifier` (Classifiers) | `read` (list and get models), `classify` | An API key |
+
+TypeSafe documents the same bearer API key for listing account models and running System One, with no documented
+scope selector. Selecting Classifiers requests `{ scopes: [], parameters: { credential: "apiKey" } }`. See the
+[quickstart](https://docs.typesafe.ai/introduction/quickstart) and [model listing](https://docs.typesafe.ai/api/list-models).
+
+> TypeSafe API keys have no scopes, so this key can list every model on your TypeSafe account and run classifications
+> billed to it. It works until you delete it on the API Keys page of the TypeSafe console.
+
+When the installing server supplies a key and selects Classifiers, `connection.connect` checks the key by listing
+models (`GET /v1/models`) before sealing it. The connector identity currently declares no interactive sign-in flow.
+TypeSafe's API documents no way to revoke a key, so disconnecting refuses while the key still works: delete it in the
+[TypeSafe console](https://console.typesafe.ai/keys) first, and the component then forgets the connection and its
+grants.
+
+## Using it from a workflow
+
+A workflow binds a `classifier` resource to a model id, such as `jev-latest`, and grants `classify` on it. A step calls
+it through the typed client in `jive-abstract-resource-provider-classifier/client/index.ts`. The connector sends the
+long-context header TypeSafe requires for longer input, maps TypeSafe's `noul` answers to the provider's `yesNo`
+questions, and reports rate limits and outages as `unavailable` without passing on TypeSafe's reply text.
+
+## Moving from jive-connector-classifier-typesafe
+
+This package was developed as `jive-connector-classifier-typesafe` and never published to npm under that name, so
+only a consumer that referenced its git branch needs to change:
+
+- Rename the dependency from `jive-connector-classifier-typesafe` to `jive-connector-typesafe`.
+- Import the component from `jive-connector-typesafe/convex.config.js` and the identity from
+  `jive-connector-typesafe`.
+- Update classifier provider imports and the dependency to `jive-abstract-resource-provider-classifier`.
+- Call `connection.connect` with `requested: [{ provider: "classifier", resourceType: "classifier" }]` after the user
+  selects Classifiers.
+
+Keep the existing Convex mount, including any custom mount name.
+
+Upgrade the package on the same deployment with the same `CONNECTION_KEY`. Rows created before resource selection
+inherit only `classifier/classifier`. Their existing grants still control which callers can read and classify models within the connection’s existing reach.
+Keep their connection IDs, bindings and grants in place. The [jive-sh organization installation list](https://github.com/jive-sh/jive-sh-organization/blob/21abd7ac2350908f6e85de471639720f542fba6a/src/convex/installed.ts)
+omits this connector. That configuration requires no migration for it.
 
 ## Verification
 
-`bun test test` exercises the real Convex connector gate with a fake System One endpoint. It covers sealing, grant and reach checks, batched responses, temporary upstream failures, and refusal of a reply that echoes the credential. The pipeline also checks the generated component contract and mounts the built package in the example Convex app.
+`bun run jive:cicd:audit` follows `bun run jive:cicd:build`, which emits the component and checks its generated contract. The audit mounts the packed component in the example Convex app
+in `example/convex`. Its tests run the real Convex connector gate against a fake TypeSafe endpoint: sealing, grant and
+reach checks, one batched request, upstream failures, and refusing a reply that echoes the key. They also cover every
+combination of requested resource types for `credentialFor`. No test calls TypeSafe's live API.

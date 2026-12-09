@@ -1,18 +1,18 @@
 {
   "$schema": "./package.schema.json",
-  "name": "jive-connector-classifier-typesafe",
+  "name": "jive-connector-typesafe",
   "version": "0.1.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "jive:cicd:get-config": "jive-connector-classifier cicd get-config",
-    "jive:cicd:build": "jive-connector-classifier cicd build",
-    "jive:cicd:audit": "jive-connector-classifier cicd audit && bun test test",
-    "jive:cicd:deploy:plan": "jive-connector-classifier cicd deploy-plan",
-    "jive:cicd:upload-artifacts": "jive-connector-classifier cicd upload-artifacts",
-    "jive:cicd:deploy": "jive-connector-classifier cicd deploy",
-    "codegen": "jive-connector-classifier codegen",
-    "dev": "jive-connector-classifier dev"
+    "jive:cicd:get-config": "jive-connector cicd get-config",
+    "jive:cicd:build": "jive-connector cicd build",
+    "jive:cicd:audit": "jive-connector cicd audit && bun test test",
+    "jive:cicd:deploy:plan": "jive-connector cicd deploy-plan",
+    "jive:cicd:upload-artifacts": "jive-connector cicd upload-artifacts",
+    "jive:cicd:deploy": "jive-connector cicd deploy",
+    "codegen": "jive-connector codegen",
+    "dev": "jive-connector dev"
   },
   "peerDependencies": {
     "convex": "^1.48.0"
@@ -42,11 +42,11 @@
       ]
     }
   },
-  "description": "A Jive connector that serves classification requests through TypeSafe System One.",
+  "description": "The Jive connector for TypeSafe AI accounts: one sign-in with a TypeSafe API key serves the classifier provider, so workflows ask TypeSafe System One models such as Jev to classify text.",
   "dependencies": {
     "effect": "4.1.7",
-    "jive-abstract-connector": "0.9.0",
-    "jive-abstract-connector-classifier": "0.1.0"
+    "jive-abstract-connector": "0.10.0",
+    "jive-abstract-resource-provider-classifier": "0.1.0"
   },
   "publishConfig": {
     "access": "public",

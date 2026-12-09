@@ -17,44 +17,6 @@ permissions:
 
 jobs:
   pipeline:
-    if: github.ref_name != 'ci/classifier'
     name: Pipeline
     uses: jive-sh/jive/.github/workflows/reusable-pipeline.yml@main
     secrets: inherit
-
-  bootstrap-audit:
-    name: Build and audit before the provider release
-    if: github.ref_name == 'ci/classifier' && github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          path: connector
-      - uses: actions/checkout@v7
-        with:
-          repository: jive-sh/jive-abstract-connector-classifier
-          ref: 2e71e7dc5e17c092806e04e75c1a0fcccb951e59
-          path: provider
-      - uses: oven-sh/setup-bun@v2
-      - name: Build the provider package
-        working-directory: provider
-        run: |
-          bun install --frozen-lockfile
-          bun run jive:cicd:build
-      - name: Build, audit, and test the connector
-        working-directory: connector
-        run: |
-          (cd ../provider/dist/base && bun pm pack --quiet --filename "$RUNNER_TEMP/classifier-provider.tgz")
-          bun -e 'const archive = Bun.file(process.env.RUNNER_TEMP + "/classifier-provider.tgz"); Bun.serve({ hostname: "127.0.0.1", port: 39475, fetch: () => new Response(archive) });' &
-          package_server_pid=$!
-          echo "Provider package server PID $package_server_pid"
-          trap 'kill "$package_server_pid"' EXIT
-          package_url="http://127.0.0.1:39475/classifier-provider.tgz"
-          curl --fail --silent --retry 5 --retry-connrefused --output /dev/null "$package_url"
-          bun add "jive-abstract-connector-classifier@$package_url"
-          bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd get-config
-          bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd build
-          bun ../provider/src/entrypoints/jive-connector-classifier.ts cicd audit
-          bun test test

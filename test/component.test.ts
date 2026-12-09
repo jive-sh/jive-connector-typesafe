@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { makeFunctionReference } from "convex/server";
 import { convexTest, type TestConvex } from "convex-test";
+import { classifierResource, credentialFor } from "../src/component/credential";
 import schema from "../src/component/schema";
 
 const modules = {
@@ -53,7 +54,9 @@ beforeEach(async () => {
   }));
   process.env["CONNECTION_KEY"] = `1:${btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))}`;
   t = convexTest(schema, modules);
-  const result = await t.action(action("connection:connect"), { organization: caller.organization, reach: [model], blob: key });
+  const result = await t.action(action("connection:connect"), {
+    organization: caller.organization, reach: [model], blob: key, requested: [classifierResource],
+  });
   expect(result).toMatchObject({ status: "connected" });
   connection = result.connection;
   expect(JSON.stringify(result)).not.toContain(key);
@@ -67,10 +70,29 @@ afterEach(() => {
   else process.env["CONNECTION_KEY"] = oldConnectionKey;
 });
 
+test("sign-in reads the declared offer and rejects an unchecked selection before using the API key", async () => {
+  const offers = await t.query(makeFunctionReference<"query">("connection:offers"), {});
+  expect(offers).toEqual([{
+    ...classifierResource, label: expect.any(String), description: expect.any(String), permissions: ["read", "classify"],
+  }]);
+  const request = makeFunctionReference<"query">("connection:request");
+  const requested = [classifierResource];
+  const plan = credentialFor({ requested });
+  const replacing = { connection, organization: caller.organization };
+  expect(await t.query(request, { requested })).toMatchObject(plan);
+  expect(await t.query(request, { requested, replacing })).toMatchObject(plan);
+  expect(await t.query(request, { requested: [], replacing })).toMatchObject({ status: "refused" });
+  expect(await t.action(action("connection:connect"), {
+    organization: caller.organization, reach: [model], blob: key, requested: [],
+  })).toMatchObject({ status: "refused" });
+  expect(requests).toEqual([]);
+});
+
 test("opens the sealed key only after the grant and sends one batch to TypeSafe", async () => {
   await allow("classify");
   const stored = await t.run(async (ctx) => ctx.db.query("connections").unique());
   expect(stored?.sealed).toBeTruthy();
+  expect(stored?.resources).toEqual([classifierResource]);
   expect(JSON.stringify(stored)).not.toContain(key);
 
   expect(await classify()).toEqual({
@@ -98,6 +120,18 @@ test("read grants and models outside reach cannot call TypeSafe", async () => {
   await allow("classify", "*");
   expect(await classify("jev-other")).toMatchObject({ status: "refused" });
   expect(requests).toEqual([]);
+});
+
+test("a legacy API key retains classifier coverage and the original model grant", async () => {
+  await allow("classify");
+  await t.run(async (ctx) => {
+    const row = await ctx.db.query("connections").unique();
+    if (row === null) throw new Error("missing fixture connection");
+    await ctx.db.patch(row._id, { resources: undefined });
+  });
+  expect(await classify("jev-other")).toMatchObject({ status: "refused" });
+  expect(requests).toEqual([]);
+  expect(await classify()).toMatchObject({ status: "classified" });
 });
 
 test("maps upstream outages without returning upstream body text", async () => {

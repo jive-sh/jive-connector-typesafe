@@ -1,7 +1,7 @@
 import { defineApp } from "convex/server";
-import classifierTypesafe from "jive-connector-classifier-typesafe/convex.config.js";
+import typesafe from "jive-connector-typesafe/convex.config.js";
 
 const app = defineApp();
-app.use(classifierTypesafe);
+app.use(typesafe);
 
 export default app;

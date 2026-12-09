@@ -11,6 +11,7 @@
 import type * as classifiers from "../classifiers.js";
 import type * as connection from "../connection.js";
 import type * as connector from "../connector.js";
+import type * as credential from "../credential.js";
 import type * as system from "../system.js";
 import type * as typesafe from "../typesafe.js";
 
@@ -25,6 +26,7 @@ const fullApi: ApiFromModules<{
   classifiers: typeof classifiers;
   connection: typeof connection;
   connector: typeof connector;
+  credential: typeof credential;
   system: typeof system;
   typesafe: typeof typesafe;
 }> = anyApi as any;

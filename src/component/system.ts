@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import type { ConnectorSystem } from "jive-abstract-connector";
-import { classifier } from "jive-abstract-connector-classifier";
+import { classifier } from "jive-abstract-resource-provider-classifier";
 import { typeSafeIdentity } from "../client/index";
+import { classifierResource, credentialFor } from "./credential";
 import { classify, failure, models } from "./typesafe";
 
 const readOnly = () => Effect.succeed({ status: "refused" as const, reason: "TypeSafe manages its own models" });
@@ -9,13 +10,20 @@ const acceptsId = (id: string, immutableIds: ReadonlyArray<string> | null) => im
 
 export const system: ConnectorSystem<readonly [typeof classifier], string> = {
   system: typeSafeIdentity.system,
+  credentialFor,
+  legacyResources: [classifierResource],
   exchange: Effect.fn("TypeSafe.exchange")(function* ({ blob }) {
     if (!/^[!-~]+$/.test(blob)) return yield* Effect.fail(failure("TypeSafe requires an API key", "credential"));
     yield* models(blob);
     // TypeSafe authenticates the key but has no account lookup. Fingerprint it for connector bookkeeping.
     const bytes = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(blob)));
     const id = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
-    return { credential: { blob, expiresAt: null, refreshable: false }, account: { id, name: "TypeSafe API key" } };
+    // The model list authenticates the key used by both documented endpoints.
+    return {
+      credential: { blob, expiresAt: null, refreshable: false },
+      account: { id, name: "TypeSafe API key" },
+      covers: [classifierResource],
+    };
   }),
   end: ({ token }) => models(token).pipe(
     Effect.flatMap(() => Effect.fail(failure("revoke the key in the TypeSafe console before disconnecting"))),

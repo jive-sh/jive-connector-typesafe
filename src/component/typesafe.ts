@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { SystemFailure } from "jive-abstract-connector";
-import type { ClassificationResult, ClassifierQuestion } from "jive-abstract-connector-classifier";
+import type { ClassificationResult, ClassifierQuestion } from "jive-abstract-resource-provider-classifier";
 
 const API = "https://api.typesafe.ai/v1";
 const Probability = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
