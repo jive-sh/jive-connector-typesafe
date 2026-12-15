@@ -5,8 +5,8 @@ workflows can ask TypeSafe System One models, such as Jev, to classify text: yes
 labels, several in one call.
 
 The connector is a Convex component that an organization's Jive server mounts. It keeps the API key sealed inside the
-component, so a workflow never sees it. It runs a classification only when the workflow's binding grants `classify` on
-that model, and it refuses an answer that would echo the key back. Every classifier connector implements the
+component, so a workflow never sees it. The component checks `classify` permission on the selected model and
+refuses an answer that would echo the key back. Every classifier connector implements the
 `classifier` provider from `jive-abstract-resource-provider-classifier`, so a workflow step asks a classifier the same way
 whichever system serves it.
 
@@ -58,10 +58,14 @@ grants.
 
 ## Using it from a workflow
 
-A workflow binds a `classifier` resource to a model id, such as `jev-latest`, and grants `classify` on it. A step calls
-it through the typed client in `jive-abstract-resource-provider-classifier/client/index.ts`. The connector sends the
-long-context header TypeSafe requires for longer input, maps TypeSafe's `noul` answers to the provider's `yesNo`
-questions, and reports rate limits and outages as `unavailable` without passing on TypeSafe's reply text.
+The account owner authorizes access with an API key that covers all models on the account. A workflow declares
+a named `classifier` with `classify` permission. The workflow's organization binds that name to one model, such
+as `jev-latest`, on its own TypeSafe connector.
+
+A step calls the classifier through the typed client in `jive-abstract-resource-provider-classifier/client/index.ts`.
+The connector sends the long-context header TypeSafe requires for longer input, maps TypeSafe's `noul` answers
+to the provider's `yesNo` questions, and reports rate limits and outages as `unavailable` without passing on
+TypeSafe's reply text.
 
 ## Moving from jive-connector-classifier-typesafe
 
