@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { makeFunctionReference } from "convex/server";
+import { makeFunctionReference, type FunctionArgs } from "convex/server";
 import { convexTest, type TestConvex } from "convex-test";
+import { api } from "../src/component/_generated/api";
 import { classifierResource, credentialFor } from "../src/component/credential";
 import schema from "../src/component/schema";
 
@@ -33,10 +34,12 @@ let requests: Array<{ url: string; request?: RequestInit }>;
 const oldConnectionKey = process.env["CONNECTION_KEY"];
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 const action = (name: string) => makeFunctionReference<"action">(name);
-const allow = (permission: "read" | "classify", instance = model) =>
-  t.mutation(makeFunctionReference<"mutation">("connection:allow"), {
-    connection, ...caller, grants: [{ resourceType: "classifier", instance, permission }],
+const allow = (permission: "read" | "classify", instance = model, immutableId?: string) =>
+  t.mutation(api.connection.allow, {
+    connection, ...caller, grants: [{ resourceType: "classifier", instance, permission, immutableId }],
   });
+const capacity = (overrides: Partial<FunctionArgs<typeof api.classifiers.capacity>> = {}) =>
+  t.query(api.classifiers.capacity, { connection, caller, id: model, model, ...overrides });
 const classify = (id = model) => t.action(action("classifiers:classify"), { connection, caller, id, state, questions });
 
 beforeEach(async () => {
@@ -85,6 +88,56 @@ test("sign-in reads the declared offer and rejects an unchecked selection before
   expect(await t.action(action("connection:connect"), {
     organization: caller.organization, reach: [model], blob: key, requested: [],
   })).toMatchObject({ status: "refused" });
+  expect(requests).toEqual([]);
+});
+
+test("capacity checks the current classify grant without opening the key or contacting TypeSafe", async () => {
+  delete process.env["CONNECTION_KEY"];
+  expect(await capacity()).toBeNull();
+  await allow("read");
+  expect(await capacity()).toBeNull();
+  await allow("classify");
+  expect(await capacity()).toEqual({ available: true, windows: [] });
+  expect(await capacity({ model: "jev-other" })).toBeNull();
+  expect(await capacity({ id: "JEV-latest", model: "JEV-latest" })).toBeNull();
+  expect(await capacity({ caller: { ...caller, holder: "workflow:other" } })).toBeNull();
+  expect(await capacity({ caller: { ...caller, organization: "other" } })).toBeNull();
+  expect(await capacity({ connection: "missing" })).toBeNull();
+  await allow("classify", "jev-other");
+  expect(await capacity()).toBeNull();
+  expect(requests).toEqual([]);
+});
+
+test("capacity enforces the provider's model format, connection reach and immutable grants", async () => {
+  await allow("classify", model, "jev-other");
+  expect(await capacity()).toBeNull();
+  await allow("classify", model, model);
+  expect(await capacity()).toEqual({ available: true, windows: [] });
+  await allow("classify", "*");
+  expect(await capacity()).toEqual({ available: true, windows: [] });
+  expect(await capacity({ id: "jev-other", model: "jev-other" })).toBeNull();
+  await t.run(async (ctx) => {
+    const row = await ctx.db.query("connections").unique();
+    if (row === null) throw new Error("missing fixture connection");
+    await ctx.db.patch(row._id, { reach: ["*"] });
+  });
+  for (const id of ["", "*", "jev/latest", "jev latest"]) {
+    expect(await capacity({ id, model: id })).toBeNull();
+  }
+  expect(requests).toEqual([]);
+});
+
+test("capacity distinguishes disabled classifiers from an expired connection", async () => {
+  await allow("classify");
+  const id = await t.run(async (ctx) => {
+    const row = await ctx.db.query("connections").unique();
+    if (row === null) throw new Error("missing fixture connection");
+    await ctx.db.patch(row._id, { resources: [] });
+    return row._id;
+  });
+  expect(await capacity()).toBeNull();
+  await t.run((ctx) => ctx.db.patch(id, { resources: undefined, expiresAt: 0 }));
+  expect(await capacity()).toEqual({ available: false, windows: [] });
   expect(requests).toEqual([]);
 });
 

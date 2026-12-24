@@ -24,6 +24,21 @@ import type { FunctionReference } from "convex/server";
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
     classifiers: {
+      capacity: FunctionReference<
+        "query",
+        "internal",
+        {
+          caller: { holder: string; organization: string };
+          connection: string;
+          id: string;
+          model: string;
+        },
+        {
+          available: boolean;
+          windows: Array<{ remainingPercent: number | null; window: string }>;
+        } | null,
+        Name
+      >;
       classify: FunctionReference<
         "action",
         "internal",

@@ -6,7 +6,7 @@ import { classifierResource, credentialFor } from "./credential";
 import { classify, failure, models } from "./typesafe";
 
 const readOnly = () => Effect.succeed({ status: "refused" as const, reason: "TypeSafe manages its own models" });
-const acceptsId = (id: string, immutableIds: ReadonlyArray<string> | null) => immutableIds === null || immutableIds.includes(id);
+export const acceptsId = (id: string, immutableIds: ReadonlyArray<string> | null) => immutableIds === null || immutableIds.includes(id);
 
 export const system: ConnectorSystem<readonly [typeof classifier], string> = {
   system: typeSafeIdentity.system,

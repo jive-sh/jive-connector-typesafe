@@ -62,6 +62,32 @@ The account owner authorizes access with an API key that covers all models on th
 a named `classifier` with `classify` permission. The workflow's organization binds that name to one model, such
 as `jev-latest`, on its own TypeSafe connector.
 
+### Check access before choosing a model
+
+The organization server can check a workflow's access with a read-only Convex query. Pass the verified
+`caller` (holder and organization), the connection ID issued by this component, and the model selected by the workflow.
+
+```ts
+const capacity = await ctx.runQuery(components.classifierTypesafe.classifiers.capacity, {
+  connection,
+  caller,
+  id: binding.instance,
+  model: "jev-latest",
+});
+```
+
+The model must match the bound instance exactly. The query returns `null` for an invalid model ID, a mismatch,
+or a caller without permission to classify that model. A `read` grant alone only allows model discovery.
+The same connection reach, enabled resource type and pinned IDs apply as for classification.
+
+An authorized caller receives `{ available: true, windows: [] }` or `{ available: false, windows: [] }` if the
+stored credential has expired. An empty list means the connector has no subscription data to report.
+The query keeps the key sealed and makes no network requests. It checks local access only. TypeSafe's
+[account model list](https://docs.typesafe.ai/api/list-models), key revocations, rate limits and outages
+can change independently.
+
+### Run a classification
+
 A step calls the classifier through the typed client in `jive-abstract-resource-provider-classifier/client/index.ts`.
 The connector sends the long-context header TypeSafe requires for longer input, maps TypeSafe's `noul` answers
 to the provider's `yesNo` questions, and reports rate limits and outages as `unavailable` without passing on
