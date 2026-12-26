@@ -7,7 +7,7 @@ import { classify, failure, INVALID_KEY, models } from "./typesafe";
 
 const readOnly = () => Effect.succeed({ status: "refused" as const, reason: "TypeSafe manages its own models" });
 export const acceptsId = (id: string, maybeImmutableIds: Option.Option<ReadonlyArray<string>>) =>
-  Option.match(maybeImmutableIds, { onNone: () => true, onSome: (immutableIds) => immutableIds.includes(id) });
+  !Option.exists(maybeImmutableIds, (immutableIds) => !immutableIds.includes(id));
 
 /**
  * A connection's call. TypeSafe answers a missing or invalid key with HTTP 401, a key without permission with 403, and
@@ -22,7 +22,7 @@ export const system: ConnectorSystem<readonly [typeof classifier], string> = {
   legacyResources: [classifierResource],
   setupSteps: [],
   exchange: Effect.fn("TypeSafe.exchange")(function* ({ blob }) {
-    if (!/^[!-~]+$/.test(blob)) return yield* Effect.fail(failure("TypeSafe requires an API key", "credential"));
+    if (!/^[!-~]+$/.test(blob)) return yield* Effect.fail(failure("TypeSafe requires an API key", Option.some("credential")));
     yield* models(blob);
     // TypeSafe authenticates the key but has no account lookup. Fingerprint it for connector bookkeeping.
     const bytes = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(blob)));

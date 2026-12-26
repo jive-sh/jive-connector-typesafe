@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { classifier } from "jive-resource-provider-classifier";
+import { typeSafeIdentity } from "../src/client";
 import { classifierResource, credentialFor } from "../src/component/credential";
+
+test("the identity offers no sign-in, and its key reaches the whole account", () => {
+  expect(typeSafeIdentity).toEqual({ system: "typesafe", name: "TypeSafe", signIn: { _tag: "NotOffered" }, reach: "account", passkeySites: [] });
+});
 
 test("the sole classifier resource asks for an unscoped TypeSafe API key", () => {
   expect(classifier.kind).toBe(classifierResource.provider);

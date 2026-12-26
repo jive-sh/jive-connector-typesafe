@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Record as Rec, Schema } from "effect";
 import type { SystemFailure } from "jive-abstract-connector";
 import type { ClassificationResult, ClassifierQuestion } from "jive-resource-provider-classifier";
 
@@ -15,31 +15,32 @@ const Reply = Schema.Struct({
   usage: Schema.Struct({ input_tokens: Schema.Finite, output_tokens: Schema.Finite }),
 });
 
-export const failure = (message: string, code?: string): SystemFailure => ({
-  _tag: "SystemFailure", message, maybeCode: Option.fromUndefinedOr(code),
-});
+/** `maybeCode` is one of the connector's `refusals` (system.ts), where one says why. */
+export const failure = (message: string, maybeCode = Option.none<string>()): SystemFailure => ({ _tag: "SystemFailure", message, maybeCode });
 
 /** The failure's code when TypeSafe no longer takes the API key. */
 export const INVALID_KEY = "invalidKey";
+const unavailable = (message: string): SystemFailure => failure(message, Option.some("unavailable"));
 
-const request = (token: string, endpoint: "models" | "systemone", body?: string) =>
+/** Reads `endpoint`, or posts the body where there is one. */
+const request = ({ token, endpoint, maybeBody }: { readonly token: string; readonly endpoint: "models" | "systemone"; readonly maybeBody: Option.Option<string> }) =>
   Effect.tryPromise({
     try: async (signal) => {
       const headers = new Headers({ Authorization: `Bearer ${token}` });
-      if (body !== undefined) {
+      if (Option.isSome(maybeBody)) {
         headers.set("Content-Type", "application/json");
         headers.set("TypeSafe-Danger-Zone-Long-Context", "true");
       }
       const response = await fetch(`${API}/${endpoint}`, {
         headers, signal, redirect: "error",
-        ...(body === undefined ? {} : { method: "POST", body }),
+        ...Option.match(maybeBody, { onNone: () => ({}), onSome: (body) => ({ method: "POST", body }) }),
       });
       return { status: response.status, text: await response.text() };
     },
-    catch: () => failure("TypeSafe could not be reached", "unavailable"),
+    catch: () => unavailable("TypeSafe could not be reached"),
   }).pipe(Effect.timeoutOrElse({
     duration: "20 seconds",
-    orElse: () => Effect.fail(failure("TypeSafe did not respond in time", "unavailable")),
+    orElse: () => Effect.fail(unavailable("TypeSafe did not respond in time")),
   }));
 
 const decode = <A>(schema: Schema.Decoder<A>, text: string) =>
@@ -48,10 +49,10 @@ const decode = <A>(schema: Schema.Decoder<A>, text: string) =>
   );
 
 export const models = Effect.fn("TypeSafe.models")(function* (token: string) {
-  const response = yield* request(token, "models");
+  const response = yield* request({ token, endpoint: "models", maybeBody: Option.none() });
   if (response.status !== 200) {
     const code = response.status === 401 ? INVALID_KEY : response.status === 403 ? "credential" : "unavailable";
-    return yield* Effect.fail(failure(`TypeSafe model discovery failed (HTTP ${response.status})`, code));
+    return yield* Effect.fail(failure(`TypeSafe model discovery failed (HTTP ${response.status})`, Option.some(code)));
   }
   const reply = yield* decode(ModelList, response.text);
   return reply.models.map(({ name }) => ({ id: name }));
@@ -70,7 +71,7 @@ export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
     try: () => JSON.stringify({ model: input.id, state: input.state, questions }),
     catch: () => failure("classification state must be JSON serializable"),
   });
-  const response = yield* Effect.result(request(input.token, "systemone", body));
+  const response = yield* Effect.result(request({ token: input.token, endpoint: "systemone", maybeBody: Option.some(body) }));
   if (response._tag === "Failure") return { status: "unavailable", reason: response.failure.message };
   const { status, text } = response.success;
   if (status === 408 || status === 429 || status >= 500) {
@@ -79,17 +80,19 @@ export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
   if (status === 400 && /unknown model/i.test(text)) {
     return { status: "unavailable", reason: "the requested model is currently unavailable from TypeSafe" };
   }
-  if (status < 200 || status >= 300) return yield* Effect.fail(failure(`TypeSafe refused classification (HTTP ${status})`, status === 401 ? INVALID_KEY : undefined));
+  if (status < 200 || status >= 300) return yield* Effect.fail(failure(`TypeSafe refused classification (HTTP ${status})`, status === 401 ? Option.some(INVALID_KEY) : Option.none()));
 
   const reply = yield* decode(Reply, text);
   const answers: Array<readonly [string, number | { choice: string; confidence: number; probabilities: Record<string, number> }]> = [];
   for (const [key, question] of Object.entries(input.questions)) {
-    const answer = Object.hasOwn(reply.answers, key) ? reply.answers[key] : undefined;
-    if (question.type === "yesNo" && answer?.type === "noul") {
+    const maybeAnswer = Rec.get(reply.answers, key);
+    if (Option.isNone(maybeAnswer)) return yield* Effect.fail(failure("TypeSafe returned an invalid answer for a classification question"));
+    const answer = maybeAnswer.value;
+    if (question.type === "yesNo" && answer.type === "noul") {
       answers.push([key, answer.noul]);
       continue;
     }
-    if (question.type === "choice" && answer?.type === "choice"
+    if (question.type === "choice" && answer.type === "choice"
       && Object.hasOwn(question.criteria, answer.choice)
       && Object.keys(question.criteria).length === Object.keys(answer.probabilities).length
       && Object.keys(question.criteria).every((label) => Object.hasOwn(answer.probabilities, label))) {

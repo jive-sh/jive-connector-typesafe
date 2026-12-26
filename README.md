@@ -118,7 +118,7 @@ omits this connector. That configuration requires no migration for it.
 
 ## Verification
 
-`bun run jive:cicd:audit` follows `bun run jive:cicd:build`, which emits the component and checks its generated contract. The audit mounts the packed component in the example Convex app
+`bun run jive:cicd:audit` follows `bun run jive:cicd:build`, which emits the component and checks its generated contract. The audit type-checks, tests, lints and format-checks the package with [the settings every Jive package shares](https://github.com/jive-sh/jive-abstract-library#the-shared-lint-and-format-settings), which ban `null` and `undefined`: what may be absent is an `Option`. It also mounts the packed component in the example Convex app
 in `example/convex`. Its tests run the real Convex connector gate against a fake TypeSafe endpoint: sealing, grant and
 reach checks, one batched request, upstream failures, and refusing a reply that echoes the key. They also cover every
 combination of requested resource types for `credentialFor`. No test calls TypeSafe's live API.

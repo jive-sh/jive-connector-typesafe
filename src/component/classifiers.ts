@@ -10,18 +10,18 @@ import { acceptsId } from "./system";
 
 export const { create, get, list, update, remove, classify } = connector.resourceType("classifier");
 
-/** Check the bound model's classify grant without opening the API key or calling TypeSafe. */
+/** Check the bound model's classify grant without opening the API key or calling TypeSafe. Answers null without one. */
 export const capacity = query({
   args: { connection, caller, id: v.string(), model: v.string() },
   returns: v.union(v.object({
     available: v.boolean(),
     windows: v.array(v.object({ window: v.string(), remainingPercent: v.union(v.number(), v.null()) })),
   }), v.null()),
-  handler: async (ctx, args): Promise<{ available: boolean; windows: [] } | null> => {
-    if (args.id !== args.model) return null;
+  handler: async (ctx, args): Promise<{ available: boolean; windows: [] } | void> => {
+    if (args.id !== args.model) return;
     const type = classifier.resourceTypes.classifier;
     const maybeParsed = type.id.parseId(args.id);
-    if (Option.isNone(maybeParsed)) return null;
+    if (Option.isNone(maybeParsed)) return;
     const parsed = maybeParsed.value;
     const access = await ctx.runQuery(internal.connection.authorized, {
       connection: args.connection,
@@ -34,8 +34,8 @@ export const capacity = query({
       names: "resource",
       reach: parsed.reach,
     });
-    if (access.status !== "allowed" || !acceptsId(parsed.id, Option.fromNullOr(access.immutableIds))) return null;
-    const { expiresAt } = access.connection;
-    return { available: expiresAt === null || expiresAt > Date.now(), windows: [] };
+    if (access.status !== "allowed" || !acceptsId(parsed.id, Option.fromNullOr(access.immutableIds))) return;
+    const isOver = Option.exists(Option.fromNullOr(access.connection.expiresAt), (expiresAt) => expiresAt <= Date.now());
+    return { available: !isOver, windows: [] };
   },
 });
