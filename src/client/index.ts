@@ -4,5 +4,7 @@ import type { ConnectorIdentity } from "jive-abstract-connector";
 export const typeSafeIdentity = {
   system: "typesafe",
   name: "TypeSafe",
-  connect: null,
+  signIn: { _tag: "NotOffered" },
+  reach: "account",
+  passkeySites: [],
 } as const satisfies ConnectorIdentity;

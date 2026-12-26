@@ -30,6 +30,7 @@ const fixture = {
 let t: TestConvex<typeof schema>;
 let connection: string;
 let classifyResponse: () => Response;
+let modelsResponse: () => Response;
 let requests: Array<{ url: string; request?: RequestInit }>;
 const oldConnectionKey = process.env["CONNECTION_KEY"];
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
@@ -45,10 +46,11 @@ const classify = (id = model) => t.action(action("classifiers:classify"), { conn
 beforeEach(async () => {
   requests = [];
   classifyResponse = () => Response.json(fixture);
+  modelsResponse = () => Response.json({ models: [{ name: model }] });
   const fakeFetch = async (input: Parameters<typeof fetch>[0], request?: Parameters<typeof fetch>[1]) => {
     const url = String(input);
     requests.push({ url, request });
-    if (url === "https://api.typesafe.ai/v1/models") return Response.json({ models: [{ name: model }] });
+    if (url === "https://api.typesafe.ai/v1/models") return modelsResponse();
     if (url === "https://api.typesafe.ai/v1/systemone") return classifyResponse();
     throw new Error("unexpected fetch in the fake TypeSafe test");
   };
@@ -209,4 +211,35 @@ test("the gate refuses a well-formed reply that echoes the key", async () => {
   const result = await classify();
   expect(result).toMatchObject({ status: "refused" });
   expect(JSON.stringify(result)).not.toContain(key);
+});
+
+const status = async () => (await t.query(makeFunctionReference<"query">("connection:forOrganization"), { organization: caller.organization }))[0].status;
+const read = () => t.action(action("classifiers:get"), { connection, caller, id: model });
+const allowBoth = () => t.mutation(api.connection.allow, {
+  connection, ...caller, grants: (["read", "classify"] as const).map((permission) => ({ resourceType: "classifier", instance: model, permission })),
+});
+
+test.each([
+  { name: "a classification", refuse: () => { classifyResponse = () => new Response(key, { status: 401 }); }, call: () => classify() },
+  { name: "reading the models", refuse: () => { modelsResponse = () => new Response(key, { status: 401 }); }, call: read },
+])("the account's sign-in is expired once TypeSafe refuses the key on $name, until a new key is given", async ({ refuse, call }) => {
+  await allowBoth();
+  expect(await status()).toEqual({ _tag: "Connected" });
+  refuse();
+  const answer = await call();
+  expect(answer).toMatchObject({ status: "refused", reason: expect.stringContaining("sign in again") });
+  expect(JSON.stringify(answer)).not.toContain(key);
+  expect(await status()).toEqual({ _tag: "SignInExpired" });
+  modelsResponse = () => Response.json({ models: [{ name: model }] });
+  await t.action(action("connection:connect"), { organization: caller.organization, reach: [model], blob: key, requested: [classifierResource] });
+  expect(await status()).toEqual({ _tag: "Connected" });
+});
+
+test.each([403, 408, 429, 500, 529])("HTTP %i leaves the account connected", async (code) => {
+  await allowBoth();
+  classifyResponse = () => new Response(null, { status: code });
+  modelsResponse = () => new Response(null, { status: code });
+  expect(["refused", "unavailable"]).toContain((await classify()).status);
+  expect(await read()).toMatchObject({ status: "refused" });
+  expect(await status()).toEqual({ _tag: "Connected" });
 });

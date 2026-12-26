@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { SystemFailure } from "jive-abstract-connector";
 import type { ClassificationResult, ClassifierQuestion } from "jive-resource-provider-classifier";
 
@@ -16,8 +16,11 @@ const Reply = Schema.Struct({
 });
 
 export const failure = (message: string, code?: string): SystemFailure => ({
-  _tag: "SystemFailure", message, ...(code === undefined ? {} : { code }),
+  _tag: "SystemFailure", message, maybeCode: Option.fromUndefinedOr(code),
 });
+
+/** The failure's code when TypeSafe no longer takes the API key. */
+export const INVALID_KEY = "invalidKey";
 
 const request = (token: string, endpoint: "models" | "systemone", body?: string) =>
   Effect.tryPromise({
@@ -47,7 +50,7 @@ const decode = <A>(schema: Schema.Decoder<A>, text: string) =>
 export const models = Effect.fn("TypeSafe.models")(function* (token: string) {
   const response = yield* request(token, "models");
   if (response.status !== 200) {
-    const code = response.status === 401 ? "invalidKey" : response.status === 403 ? "credential" : "unavailable";
+    const code = response.status === 401 ? INVALID_KEY : response.status === 403 ? "credential" : "unavailable";
     return yield* Effect.fail(failure(`TypeSafe model discovery failed (HTTP ${response.status})`, code));
   }
   const reply = yield* decode(ModelList, response.text);
@@ -76,7 +79,7 @@ export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
   if (status === 400 && /unknown model/i.test(text)) {
     return { status: "unavailable", reason: "the requested model is currently unavailable from TypeSafe" };
   }
-  if (status < 200 || status >= 300) return yield* Effect.fail(failure(`TypeSafe refused classification (HTTP ${status})`));
+  if (status < 200 || status >= 300) return yield* Effect.fail(failure(`TypeSafe refused classification (HTTP ${status})`, status === 401 ? INVALID_KEY : undefined));
 
   const reply = yield* decode(Reply, text);
   const answers: Array<readonly [string, number | { choice: string; confidence: number; probabilities: Record<string, number> }]> = [];

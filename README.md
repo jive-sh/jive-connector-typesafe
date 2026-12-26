@@ -56,6 +56,10 @@ TypeSafe's API documents no way to revoke a key, so disconnecting refuses while 
 [TypeSafe console](https://console.typesafe.ai/keys) first, and the component then forgets the connection and its
 grants.
 
+## Account status
+
+`connection.forOrganization` answers each account's `status`: `Connected` or `SignInExpired`. The key counts as expired when TypeSafe answers a call with HTTP 401 ([TypeSafe's errors](https://docs.typesafe.ai/api/errors)). The person signs in again to clear it. A missing permission (403), a rate limit or load (408, 429, 529), an outage or a timeout changes nothing. The status changes when a call finds out: nothing asks TypeSafe on a schedule.
+
 ## Using it from a workflow
 
 The account owner authorizes access with an API key that covers all models on the account. A workflow declares

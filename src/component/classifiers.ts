@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { Option } from "effect";
 import { caller, connection } from "jive-abstract-connector";
 import { classifier } from "jive-resource-provider-classifier";
 import { internal } from "./_generated/api";
@@ -19,8 +20,9 @@ export const capacity = query({
   handler: async (ctx, args): Promise<{ available: boolean; windows: [] } | null> => {
     if (args.id !== args.model) return null;
     const type = classifier.resourceTypes.classifier;
-    const parsed = type.id.parse(args.id);
-    if (parsed === null) return null;
+    const maybeParsed = type.id.parseId(args.id);
+    if (Option.isNone(maybeParsed)) return null;
+    const parsed = maybeParsed.value;
     const access = await ctx.runQuery(internal.connection.authorized, {
       connection: args.connection,
       caller: args.caller,
@@ -32,7 +34,7 @@ export const capacity = query({
       names: "resource",
       reach: parsed.reach,
     });
-    if (access.status !== "allowed" || !acceptsId(parsed.id, access.immutableIds)) return null;
+    if (access.status !== "allowed" || !acceptsId(parsed.id, Option.fromNullOr(access.immutableIds))) return null;
     const { expiresAt } = access.connection;
     return { available: expiresAt === null || expiresAt > Date.now(), windows: [] };
   },
