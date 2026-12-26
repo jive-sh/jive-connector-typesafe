@@ -7,7 +7,7 @@ labels, several in one call.
 The connector is a Convex component that an organization's Jive server mounts. It keeps the API key sealed inside the
 component, so a workflow never sees it. The component checks `classify` permission on the selected model and
 refuses an answer that would echo the key back. Every classifier connector implements the
-`classifier` provider from `jive-abstract-resource-provider-classifier`, so a workflow step asks a classifier the same way
+`classifier` provider from `jive-resource-provider-classifier`, so a workflow step asks a classifier the same way
 whichever system serves it.
 
 ## Install
@@ -88,7 +88,7 @@ can change independently.
 
 ### Run a classification
 
-A step calls the classifier through the typed client in `jive-abstract-resource-provider-classifier/client/index.ts`.
+A step calls the classifier through the typed client in `jive-resource-provider-classifier/client/index.ts`.
 The connector sends the long-context header TypeSafe requires for longer input, maps TypeSafe's `noul` answers
 to the provider's `yesNo` questions, and reports rate limits and outages as `unavailable` without passing on
 TypeSafe's reply text.
@@ -101,7 +101,7 @@ only a consumer that referenced its git branch needs to change:
 - Rename the dependency from `jive-connector-classifier-typesafe` to `jive-connector-typesafe`.
 - Import the component from `jive-connector-typesafe/convex.config.js` and the identity from
   `jive-connector-typesafe`.
-- Update classifier provider imports and the dependency to `jive-abstract-resource-provider-classifier`.
+- Update classifier provider imports and the dependency to `jive-resource-provider-classifier`.
 - Call `connection.connect` with `requested: [{ provider: "classifier", resourceType: "classifier" }]` after the user
   selects Classifiers.
 

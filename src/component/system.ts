@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { ConnectorSystem } from "jive-abstract-connector";
-import { classifier } from "jive-abstract-resource-provider-classifier";
+import { classifier } from "jive-resource-provider-classifier";
 import { typeSafeIdentity } from "../client/index";
 import { classifierResource, credentialFor } from "./credential";
 import { classify, failure, models } from "./typesafe";

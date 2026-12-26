@@ -78,6 +78,12 @@ test("sign-in reads the declared offer and rejects an unchecked selection before
   expect(offers).toEqual([{
     ...classifierResource, label: expect.any(String), description: expect.any(String), permissions: ["read", "classify"],
   }]);
+  expect(await t.query(makeFunctionReference<"query">("connection:schema"), {})).toEqual([
+    expect.objectContaining({
+      provider: "classifier",
+      resourceTypes: [expect.objectContaining({ name: "classifier", module: "classifiers", permissions: ["read", "classify"] })],
+    }),
+  ]);
   const request = makeFunctionReference<"query">("connection:request");
   const requested = [classifierResource];
   const plan = credentialFor({ requested });

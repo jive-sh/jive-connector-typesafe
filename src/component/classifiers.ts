@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { caller, connection } from "jive-abstract-connector";
-import { classifier } from "jive-abstract-resource-provider-classifier";
+import { classifier } from "jive-resource-provider-classifier";
 import { internal } from "./_generated/api";
 import { query } from "./_generated/server";
 import { connector } from "./connector";

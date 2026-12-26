@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { classifier } from "jive-abstract-resource-provider-classifier";
+import { classifier } from "jive-resource-provider-classifier";
 import { classifierResource, credentialFor } from "../src/component/credential";
 
 test("the sole classifier resource asks for an unscoped TypeSafe API key", () => {
