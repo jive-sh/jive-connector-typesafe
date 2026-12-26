@@ -14,12 +14,11 @@ test("the sole classifier resource asks for an unscoped TypeSafe API key", () =>
   const { request, warning } = credentialFor({ requested: [classifierResource] });
   expect(request).toEqual({ scopes: [], parameters: { credential: "apiKey" } });
   expect(warning).toBe(
-    "TypeSafe API keys have no scopes, so this key can list every model on your TypeSafe account and run "
-      + "classifications billed to it. It works until you delete it on the API Keys page of the TypeSafe console.",
+    "TypeSafe API keys have no scopes, so this key can list every model on your TypeSafe account and run " +
+      "classifications billed to it. It works until you delete it on the API Keys page of the TypeSafe console.",
   );
 });
 
 test("the plan for a repeated type still asks for one key", () => {
-  expect(credentialFor({ requested: [classifierResource, classifierResource] }))
-    .toEqual(credentialFor({ requested: [classifierResource] }));
+  expect(credentialFor({ requested: [classifierResource, classifierResource] })).toEqual(credentialFor({ requested: [classifierResource] }));
 });

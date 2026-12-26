@@ -15,6 +15,7 @@ export const classifierResource = { provider: "classifier", resourceType: "class
  */
 export const credentialFor = (_input: { readonly requested: ReadonlyArray<RequestedResource> }): CredentialPlan => ({
   request: { scopes: [], parameters: { credential: "apiKey" } },
-  warning: "TypeSafe API keys have no scopes, so this key can list every model on your TypeSafe account and run "
-    + "classifications billed to it. It works until you delete it on the API Keys page of the TypeSafe console.",
+  warning:
+    "TypeSafe API keys have no scopes, so this key can list every model on your TypeSafe account and run " +
+    "classifications billed to it. It works until you delete it on the API Keys page of the TypeSafe console.",
 });

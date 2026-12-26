@@ -13,10 +13,13 @@ export const { create, get, list, update, remove, classify } = connector.resourc
 /** Check the bound model's classify grant without opening the API key or calling TypeSafe. Answers null without one. */
 export const capacity = query({
   args: { connection, caller, id: v.string(), model: v.string() },
-  returns: v.union(v.object({
-    available: v.boolean(),
-    windows: v.array(v.object({ window: v.string(), remainingPercent: v.union(v.number(), v.null()) })),
-  }), v.null()),
+  returns: v.union(
+    v.object({
+      available: v.boolean(),
+      windows: v.array(v.object({ window: v.string(), remainingPercent: v.union(v.number(), v.null()) })),
+    }),
+    v.null(),
+  ),
   handler: async (ctx, args): Promise<{ available: boolean; windows: [] } | void> => {
     if (args.id !== args.model) return;
     const type = classifier.resourceTypes.classifier;

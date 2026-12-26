@@ -23,7 +23,15 @@ export const INVALID_KEY = "invalidKey";
 const unavailable = (message: string): SystemFailure => failure(message, Option.some("unavailable"));
 
 /** Reads `endpoint`, or posts the body where there is one. */
-const request = ({ token, endpoint, maybeBody }: { readonly token: string; readonly endpoint: "models" | "systemone"; readonly maybeBody: Option.Option<string> }) =>
+const request = ({
+  token,
+  endpoint,
+  maybeBody,
+}: {
+  readonly token: string;
+  readonly endpoint: "models" | "systemone";
+  readonly maybeBody: Option.Option<string>;
+}) =>
   Effect.tryPromise({
     try: async (signal) => {
       const headers = new Headers({ Authorization: `Bearer ${token}` });
@@ -32,21 +40,23 @@ const request = ({ token, endpoint, maybeBody }: { readonly token: string; reado
         headers.set("TypeSafe-Danger-Zone-Long-Context", "true");
       }
       const response = await fetch(`${API}/${endpoint}`, {
-        headers, signal, redirect: "error",
+        headers,
+        signal,
+        redirect: "error",
         ...Option.match(maybeBody, { onNone: () => ({}), onSome: (body) => ({ method: "POST", body }) }),
       });
       return { status: response.status, text: await response.text() };
     },
     catch: () => unavailable("TypeSafe could not be reached"),
-  }).pipe(Effect.timeoutOrElse({
-    duration: "20 seconds",
-    orElse: () => Effect.fail(unavailable("TypeSafe did not respond in time")),
-  }));
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: "20 seconds",
+      orElse: () => Effect.fail(unavailable("TypeSafe did not respond in time")),
+    }),
+  );
 
 const decode = <A>(schema: Schema.Decoder<A>, text: string) =>
-  Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text).pipe(
-    Effect.mapError(() => failure("TypeSafe returned an invalid response")),
-  );
+  Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text).pipe(Effect.mapError(() => failure("TypeSafe returned an invalid response")));
 
 export const models = Effect.fn("TypeSafe.models")(function* (token: string) {
   const response = yield* request({ token, endpoint: "models", maybeBody: Option.none() });
@@ -64,9 +74,9 @@ export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
   readonly state: unknown;
   readonly questions: Readonly<Record<string, ClassifierQuestion>>;
 }): Effect.fn.Return<ClassificationResult, SystemFailure> {
-  const questions = Object.fromEntries(Object.entries(input.questions).map(([key, question]) => [
-    key, question.type === "yesNo" ? { ...question, type: "noul" } : question,
-  ]));
+  const questions = Object.fromEntries(
+    Object.entries(input.questions).map(([key, question]) => [key, question.type === "yesNo" ? { ...question, type: "noul" } : question]),
+  );
   const body = yield* Effect.try({
     try: () => JSON.stringify({ model: input.id, state: input.state, questions }),
     catch: () => failure("classification state must be JSON serializable"),
@@ -80,7 +90,8 @@ export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
   if (status === 400 && /unknown model/i.test(text)) {
     return { status: "unavailable", reason: "the requested model is currently unavailable from TypeSafe" };
   }
-  if (status < 200 || status >= 300) return yield* Effect.fail(failure(`TypeSafe refused classification (HTTP ${status})`, status === 401 ? Option.some(INVALID_KEY) : Option.none()));
+  if (status < 200 || status >= 300)
+    return yield* Effect.fail(failure(`TypeSafe refused classification (HTTP ${status})`, status === 401 ? Option.some(INVALID_KEY) : Option.none()));
 
   const reply = yield* decode(Reply, text);
   const answers: Array<readonly [string, number | { choice: string; confidence: number; probabilities: Record<string, number> }]> = [];
@@ -92,10 +103,13 @@ export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
       answers.push([key, answer.noul]);
       continue;
     }
-    if (question.type === "choice" && answer.type === "choice"
-      && Object.hasOwn(question.criteria, answer.choice)
-      && Object.keys(question.criteria).length === Object.keys(answer.probabilities).length
-      && Object.keys(question.criteria).every((label) => Object.hasOwn(answer.probabilities, label))) {
+    if (
+      question.type === "choice" &&
+      answer.type === "choice" &&
+      Object.hasOwn(question.criteria, answer.choice) &&
+      Object.keys(question.criteria).length === Object.keys(answer.probabilities).length &&
+      Object.keys(question.criteria).every((label) => Object.hasOwn(answer.probabilities, label))
+    ) {
       answers.push([key, { choice: answer.choice, confidence: answer.confidence, probabilities: answer.probabilities }]);
       continue;
     }

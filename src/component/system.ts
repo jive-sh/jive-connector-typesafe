@@ -14,7 +14,7 @@ export const acceptsId = (id: string, maybeImmutableIds: Option.Option<ReadonlyA
  * load or an outage with 408, 429, 5xx or 529 (https://docs.typesafe.ai/api/errors), so only 401 ends the sign-in.
  */
 const withKey = <A>(call: Effect.Effect<A, SystemFailure>): Effect.Effect<A, SystemError> =>
-  Effect.mapError(call, (error) => Option.contains(error.maybeCode, INVALID_KEY) ? signInExpired : error);
+  Effect.mapError(call, (error) => (Option.contains(error.maybeCode, INVALID_KEY) ? signInExpired : error));
 
 export const system: ConnectorSystem<readonly [typeof classifier], string> = {
   system: typeSafeIdentity.system,
@@ -34,10 +34,11 @@ export const system: ConnectorSystem<readonly [typeof classifier], string> = {
       covers: [classifierResource],
     };
   }),
-  end: ({ token }) => models(token).pipe(
-    Effect.flatMap(() => Effect.fail(failure("revoke the key in the TypeSafe console before disconnecting"))),
-    Effect.catch((error) => Option.contains(error.maybeCode, INVALID_KEY) ? Effect.void : Effect.fail(error)),
-  ),
+  end: ({ token }) =>
+    models(token).pipe(
+      Effect.flatMap(() => Effect.fail(failure("revoke the key in the TypeSafe console before disconnecting"))),
+      Effect.catch((error) => (Option.contains(error.maybeCode, INVALID_KEY) ? Effect.void : Effect.fail(error))),
+    ),
   refresh: () => Effect.fail(failure("TypeSafe API keys do not refresh")),
   refusals: {
     credential: "TypeSafe refused the API key",
@@ -56,9 +57,7 @@ export const system: ConnectorSystem<readonly [typeof classifier], string> = {
       get: Effect.fn("TypeSafe.getModel")(function* ({ token, id, maybeImmutableIds }) {
         if (!acceptsId(id, maybeImmutableIds)) return { status: "missing" as const };
         const available = yield* withKey(models(token));
-        return available.some((model) => model.id === id)
-          ? { status: "found" as const, resource: { id } }
-          : { status: "missing" as const };
+        return available.some((model) => model.id === id) ? { status: "found" as const, resource: { id } } : { status: "missing" as const };
       }),
       classify: Effect.fn("TypeSafe.classifyModel")(function* (input) {
         if (!acceptsId(input.id, input.maybeImmutableIds)) return yield* Effect.fail(failure("the grant is pinned to another model"));
