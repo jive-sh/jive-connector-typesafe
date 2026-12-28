@@ -59,7 +59,7 @@ const connect = (changes: Args = {}) =>
     ...changes,
   });
 /** The one stored connection. */
-const stored = async (db: DatabaseReader) => Option.getOrThrow(Option.fromNullOr(await db.query("connections").unique()));
+const stored = async (db: DatabaseReader) => Option.getOrThrow(Option.fromNullOr(await db.query("connections").withIndex("by_creation_time").unique()));
 
 beforeEach(async () => {
   requests = [];
