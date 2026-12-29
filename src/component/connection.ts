@@ -9,6 +9,7 @@ export const {
   allow,
   issue,
   sealedOf,
+  exportSealed,
   beginRefresh,
   reseal,
   releaseRefresh,
@@ -18,7 +19,6 @@ export const {
   passkeySignerOf,
 } = connector.connection;
 export const completeSetupStep: typeof connector.connection.completeSetupStep = connector.connection.completeSetupStep;
-export const { offers, exportSealed } = connector.connection;
 export const request: typeof connector.connection.request = connector.connection.request;
 export const importSealed: typeof connector.connection.importSealed = connector.connection.importSealed;
 export const store: typeof connector.connection.store = connector.connection.store;

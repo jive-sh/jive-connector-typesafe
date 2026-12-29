@@ -95,20 +95,19 @@ afterEach(() => {
   else process.env["CONNECTION_KEY"] = maybeOldConnectionKey.value;
 });
 
-test("sign-in reads the declared offer and rejects an unchecked selection before using the API key", async () => {
-  const offers = await query("connection:offers", {});
-  expect(offers).toEqual([
-    {
-      ...classifierResource,
-      label: expect.any(String),
-      description: expect.any(String),
-      permissions: ["read", "classify"],
-    },
-  ]);
+test("sign-in reads the declared schema and rejects an unchecked selection before using the API key", async () => {
   expect(await query("connection:schema", {})).toEqual([
     expect.objectContaining({
       provider: "classifier",
-      resourceTypes: [expect.objectContaining({ name: "classifier", module: "classifiers", permissions: ["read", "classify"] })],
+      resourceTypes: [
+        expect.objectContaining({
+          name: "classifier",
+          module: "classifiers",
+          label: expect.any(String),
+          description: expect.any(String),
+          permissions: ["read", "classify"],
+        }),
+      ],
     }),
   ]);
   const requested = [classifierResource];
