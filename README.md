@@ -119,6 +119,11 @@ omits this connector. That configuration requires no migration for it.
 ## Verification
 
 `bun run jive:cicd:audit` follows `bun run jive:cicd:build`, which emits the component and checks its generated contract. The audit type-checks, tests, lints and format-checks the package with [the settings every Jive package shares](https://github.com/jive-sh/jive-abstract-library#the-shared-lint-and-format-settings), which ban `null` and `undefined`: what may be absent is an `Option`. It also mounts the packed component in the example Convex app
-in `example/convex`. Its tests run the real Convex connector gate against a fake TypeSafe endpoint: sealing, grant and
-reach checks, one batched request, upstream failures, and refusing a reply that echoes the key. They also cover every
-combination of requested resource types for `credentialFor`. No test calls TypeSafe's live API.
+in `example/convex`. `bunfig.toml` preloads `test/this-machine-only.ts` so test HTTP traffic can only reach `127.0.0.1`,
+and `TYPESAFE_API_URL` (defaulting to `https://api.typesafe.ai/v1`) refuses non-HTTPS addresses outside `127.0.0.1`.
+Its real loopback HTTP contract suite (`test/fake-typesafe.ts` + `test/http-contracts.test.ts`) exercises `GET /v1/models`
+and `POST /v1/systemone` over `127.0.0.1` (`Bun.serve`): sign-in, disconnect, sealing, grant and reach checks, batched
+classification wire serialization, redirect refusal (`302`), TCP unreachable and timeout cancellation, upstream failures,
+`401` sign-in expiry transitions, and refusing a reply that echoes the key. Its unit suites (`test/component.test.ts`,
+`test/credential.test.ts`) also cover capacity queries, fake-timer 20-second timeouts, and requested resource combinations
+for `credentialFor`. No test calls TypeSafe's live API.

@@ -1,8 +1,9 @@
-import { Effect, Option, Record as Rec, Schema } from "effect";
+import { type Duration, Effect, Option, Record as Rec, Schema } from "effect";
 import type { SystemFailure } from "jive-abstract-connector";
 import type { ClassificationResult, ClassifierQuestion } from "jive-resource-provider-classifier";
 
-const API = "https://api.typesafe.ai/v1";
+export const TYPESAFE_API_URL = "https://api.typesafe.ai/v1";
+export const DEFAULT_TIMEOUT: Duration.Input = "20 seconds";
 const Probability = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const ModelList = Schema.Struct({ models: Schema.Array(Schema.Struct({ name: Schema.String })) });
 const Answer = Schema.Union([
@@ -22,24 +23,37 @@ export const failure = (message: string, maybeCode = Option.none<string>()): Sys
 export const INVALID_KEY = "invalidKey";
 const unavailable = (message: string): SystemFailure => failure(message, Option.some("unavailable"));
 
+/** An address a token may be sent to: HTTPS, or this machine, where tests serve a fake. */
+export const mayReceiveToken = (address: string): boolean => {
+  if (!URL.canParse(address)) return false;
+  const url = new URL(address);
+  return url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1");
+};
+
 /** Reads `endpoint`, or posts the body where there is one. */
 const request = ({
+  apiUrl,
+  timeout,
   token,
   endpoint,
   maybeBody,
 }: {
+  readonly apiUrl: string;
+  readonly timeout: Duration.Input;
   readonly token: string;
   readonly endpoint: "models" | "systemone";
   readonly maybeBody: Option.Option<string>;
-}) =>
-  Effect.tryPromise({
+}) => {
+  if (!mayReceiveToken(apiUrl)) return Effect.fail(unavailable("TypeSafe's address isn't HTTPS, so nothing was sent"));
+  const baseUrl = apiUrl.replace(/\/+$/, "");
+  return Effect.tryPromise({
     try: async (signal) => {
       const headers = new Headers({ Authorization: `Bearer ${token}` });
       if (Option.isSome(maybeBody)) {
         headers.set("Content-Type", "application/json");
         headers.set("TypeSafe-Danger-Zone-Long-Context", "true");
       }
-      const response = await fetch(`${API}/${endpoint}`, {
+      const response = await fetch(`${baseUrl}/${endpoint}`, {
         headers,
         signal,
         redirect: "error",
@@ -50,16 +64,17 @@ const request = ({
     catch: () => unavailable("TypeSafe could not be reached"),
   }).pipe(
     Effect.timeoutOrElse({
-      duration: "20 seconds",
+      duration: timeout,
       orElse: () => Effect.fail(unavailable("TypeSafe did not respond in time")),
     }),
   );
+};
 
 const decode = <A>(schema: Schema.Decoder<A>, text: string) =>
   Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text).pipe(Effect.mapError(() => failure("TypeSafe returned an invalid response")));
 
-export const models = Effect.fn("TypeSafe.models")(function* (token: string) {
-  const response = yield* request({ token, endpoint: "models", maybeBody: Option.none() });
+export const models = Effect.fn("TypeSafe.models")(function* (token: string, apiUrl: string = TYPESAFE_API_URL, timeout: Duration.Input = DEFAULT_TIMEOUT) {
+  const response = yield* request({ apiUrl, timeout, token, endpoint: "models", maybeBody: Option.none() });
   if (response.status !== 200) {
     const code = response.status === 401 ? INVALID_KEY : response.status === 403 ? "credential" : "unavailable";
     return yield* Effect.fail(failure(`TypeSafe model discovery failed (HTTP ${response.status})`, Option.some(code)));
@@ -69,6 +84,8 @@ export const models = Effect.fn("TypeSafe.models")(function* (token: string) {
 });
 
 export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
+  readonly apiUrl: string;
+  readonly timeout: Duration.Input;
   readonly token: string;
   readonly id: string;
   readonly state: unknown;
@@ -81,7 +98,8 @@ export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
     try: () => JSON.stringify({ model: input.id, state: input.state, questions }),
     catch: () => failure("classification state must be JSON serializable"),
   });
-  const response = yield* Effect.result(request({ token: input.token, endpoint: "systemone", maybeBody: Option.some(body) }));
+  const { apiUrl, timeout, token } = input;
+  const response = yield* Effect.result(request({ apiUrl, timeout, token, endpoint: "systemone", maybeBody: Option.some(body) }));
   if (response._tag === "Failure") return { status: "unavailable", reason: response.failure.message };
   const { status, text } = response.success;
   if (status === 408 || status === 429 || status >= 500) {

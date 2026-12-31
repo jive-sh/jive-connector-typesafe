@@ -1,9 +1,9 @@
-import { Effect, Option } from "effect";
+import { type Duration, Effect, Option } from "effect";
 import { signInExpired, type ConnectorSystem, type SystemError, type SystemFailure } from "jive-abstract-connector";
 import { classifier } from "jive-resource-provider-classifier";
 import { typeSafeIdentity } from "../client/index";
 import { classifierResource, credentialFor } from "./credential";
-import { classify, failure, INVALID_KEY, models } from "./typesafe";
+import { classify, DEFAULT_TIMEOUT, failure, INVALID_KEY, models, TYPESAFE_API_URL } from "./typesafe";
 
 const readOnly = () => Effect.succeed({ status: "refused" as const, reason: "TypeSafe manages its own models" });
 export const acceptsId = (id: string, maybeImmutableIds: Option.Option<ReadonlyArray<string>>) =>
@@ -16,14 +16,19 @@ export const acceptsId = (id: string, maybeImmutableIds: Option.Option<ReadonlyA
 const withKey = <A>(call: Effect.Effect<A, SystemFailure>): Effect.Effect<A, SystemError> =>
   Effect.mapError(call, (error) => (Option.contains(error.maybeCode, INVALID_KEY) ? signInExpired : error));
 
-export const system: ConnectorSystem<readonly [typeof classifier], string> = {
+export interface TypeSafeSystemOptions {
+  readonly apiUrl: () => string;
+  readonly timeout: Duration.Input;
+}
+
+export const typeSafeSystem = ({ apiUrl, timeout }: TypeSafeSystemOptions): ConnectorSystem<readonly [typeof classifier], string> => ({
   system: typeSafeIdentity.system,
   credentialFor,
   legacyResources: [classifierResource],
   setupSteps: [],
   exchange: Effect.fn("TypeSafe.exchange")(function* ({ blob }) {
     if (!/^[!-~]+$/.test(blob)) return yield* Effect.fail(failure("TypeSafe requires an API key", Option.some("credential")));
-    yield* models(blob);
+    yield* models(blob, apiUrl(), timeout);
     // TypeSafe authenticates the key but has no account lookup. Fingerprint it for connector bookkeeping.
     const bytes = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(blob)));
     const id = Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -35,7 +40,7 @@ export const system: ConnectorSystem<readonly [typeof classifier], string> = {
     };
   }),
   end: ({ token }) =>
-    models(token).pipe(
+    models(token, apiUrl(), timeout).pipe(
       Effect.flatMap(() => Effect.fail(failure("revoke the key in the TypeSafe console before disconnecting"))),
       Effect.catch((error) => (Option.contains(error.maybeCode, INVALID_KEY) ? Effect.void : Effect.fail(error))),
     ),
@@ -53,15 +58,16 @@ export const system: ConnectorSystem<readonly [typeof classifier], string> = {
       create: readOnly,
       update: readOnly,
       remove: readOnly,
-      list: ({ token, maybeImmutableIds }) => Effect.map(withKey(models(token)), (available) => available.filter(({ id }) => acceptsId(id, maybeImmutableIds))),
+      list: ({ token, maybeImmutableIds }) =>
+        Effect.map(withKey(models(token, apiUrl(), timeout)), (available) => available.filter(({ id }) => acceptsId(id, maybeImmutableIds))),
       get: Effect.fn("TypeSafe.getModel")(function* ({ token, id, maybeImmutableIds }) {
         if (!acceptsId(id, maybeImmutableIds)) return { status: "missing" as const };
-        const available = yield* withKey(models(token));
+        const available = yield* withKey(models(token, apiUrl(), timeout));
         return available.some((model) => model.id === id) ? { status: "found" as const, resource: { id } } : { status: "missing" as const };
       }),
       classify: Effect.fn("TypeSafe.classifyModel")(function* (input) {
         if (!acceptsId(input.id, input.maybeImmutableIds)) return yield* Effect.fail(failure("the grant is pinned to another model"));
-        const result = yield* withKey(classify(input));
+        const result = yield* withKey(classify({ ...input, apiUrl: apiUrl(), timeout }));
         if (result.status === "classified" && !acceptsId(result.model, input.maybeImmutableIds)) {
           return yield* Effect.fail(failure("TypeSafe answered with a model outside the grant"));
         }
@@ -69,4 +75,9 @@ export const system: ConnectorSystem<readonly [typeof classifier], string> = {
       }),
     },
   },
-};
+});
+
+export const system: ConnectorSystem<readonly [typeof classifier], string> = typeSafeSystem({
+  apiUrl: () => TYPESAFE_API_URL,
+  timeout: DEFAULT_TIMEOUT,
+});

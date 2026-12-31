@@ -1,10 +1,18 @@
+import { Option } from "effect";
 import { defineConnector } from "jive-abstract-connector";
 import { classifier } from "jive-resource-provider-classifier";
-import { system } from "./system";
+import { typeSafeSystem } from "./system";
+import { DEFAULT_TIMEOUT, TYPESAFE_API_URL } from "./typesafe";
+
+/** Unset, TypeSafe itself. Tests name a fake on this machine; any other address must be HTTPS. */
+const configured = typeSafeSystem({
+  apiUrl: () => Option.getOrElse(Option.fromUndefinedOr(process.env["TYPESAFE_API_URL"]), () => TYPESAFE_API_URL),
+  timeout: DEFAULT_TIMEOUT,
+});
 
 /** The system's code is in system.ts; the functions are in connection.ts and one file per resource type. */
-export const connector: ReturnType<typeof defineConnector<readonly [typeof classifier], ReturnType<typeof system.tokenOf>>> = defineConnector({
+export const connector: ReturnType<typeof defineConnector<readonly [typeof classifier], string>> = defineConnector({
   providers: [classifier],
-  system,
+  system: configured,
   requireAccountActivation: () => false,
 });
