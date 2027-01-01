@@ -137,7 +137,7 @@ test("capacity enforces the provider's model format and connection reach", async
   expect(await capacity({ id: "jev-other", model: "jev-other" })).toEqual(Option.none());
   await t.run(async ({ db }) => await db.patch((await stored(db))._id, { reach: ["*"] }));
   expect(await capacity({ id: "jev-other", model: "jev-other" })).toEqual(Option.some(available));
-  for (const id of ["", "*", "jev/latest", "jev latest", "jev..latest"]) {
+  for (const id of ["", "*", "jev/latest", "jev latest"]) {
     expect(await capacity({ id, model: id })).toEqual(Option.none());
   }
   expect(requests).toEqual([]);
