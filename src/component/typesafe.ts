@@ -102,6 +102,9 @@ export const classify = Effect.fn("TypeSafe.classify")(function* (input: {
   const response = yield* Effect.result(request({ apiUrl, timeout, token, endpoint: "systemone", maybeBody: Option.some(body) }));
   if (response._tag === "Failure") return { status: "unavailable", reason: response.failure.message };
   const { status, text } = response.success;
+  if (status === 402) {
+    return { status: "unavailable", reason: "TypeSafe classification is unavailable due to a billing issue (HTTP 402)" };
+  }
   if (status === 408 || status === 429 || status >= 500) {
     return { status: "unavailable", reason: `TypeSafe classification is unavailable (HTTP ${status})` };
   }
