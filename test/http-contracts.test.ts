@@ -14,7 +14,7 @@ import { API_KEY, FakeTypeSafe, LEAK, MODEL, defaultClassificationFixture, wire 
  * Real `127.0.0.1` loopback HTTP contract tests for `jive-connector-typesafe`:
  * - Sign-in (`GET /v1/models`), header & method verification, credential validation, HTTPS/loopback URL enforcement, and disconnect lifecycle
  * - Model discovery (`classifiers:list`, `classifiers:get`), batched classification (`POST /v1/systemone`), `classifiers:resolve`, and zero-HTTP local guards
- * - HTTP error handling (`400`, `401`, `403`, `408`, `422`, `429`, `500`, `502`, `503`, `529`), redirect refusal (`302`), bad bodies, and scrubbing
+ * - HTTP error handling (`400`, `401`, `402`, `403`, `408`, `422`, `429`, `500`, `502`, `503`, `529`), redirect refusal (`302`), bad bodies, and scrubbing
  * - Real TCP connection-refused and real loopback timeout cancellation
  */
 
@@ -221,6 +221,18 @@ describe("classifier discovery, classification batching, and authorization contr
 });
 
 describe("HTTP error handling, redirects, network failures, timeouts, and credential scrubbing", () => {
+  test("maps HTTP 402 billing refusals to classifier unavailable without leaking upstream text, credentials, or expiring sign-in", async () => {
+    fake.answers.set("POST /v1/systemone", () => Response.json({ error: `Insufficient credits for ${LEAK} (${API_KEY})` }, { status: 402 }));
+    const result = await classify();
+    expect(result).toEqual({
+      status: "unavailable",
+      reason: "TypeSafe classification is unavailable due to a billing issue (HTTP 402)",
+    });
+    expect(JSON.stringify(result)).not.toContain(API_KEY);
+    expect(JSON.stringify(result)).not.toContain(LEAK);
+    expect(await accountStatus()).toEqual({ _tag: "Connected" });
+  });
+
   test("maps transient upstream failures and unknown-model 400s to unavailable without leaking secrets or expiring sign-in", async () => {
     for (const status of [408, 429, 500, 502, 503, 529]) {
       fake.answers.set("POST /v1/systemone", () => new Response(`${LEAK} ${API_KEY}`, { status }));
