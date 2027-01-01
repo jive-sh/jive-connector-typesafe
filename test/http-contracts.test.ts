@@ -13,7 +13,7 @@ import { API_KEY, FakeTypeSafe, LEAK, MODEL, defaultClassificationFixture, wire 
 /**
  * Real `127.0.0.1` loopback HTTP contract tests for `jive-connector-typesafe`:
  * - Sign-in (`GET /v1/models`), header & method verification, credential validation, HTTPS/loopback URL enforcement, and disconnect lifecycle
- * - Model discovery (`classifiers:list`, `classifiers:get`), batched classification (`POST /v1/systemone`), pinned `immutableId`, and zero-HTTP local guards
+ * - Model discovery (`classifiers:list`, `classifiers:get`), batched classification (`POST /v1/systemone`), `classifiers:resolve`, and zero-HTTP local guards
  * - HTTP error handling (`400`, `401`, `403`, `408`, `422`, `429`, `500`, `502`, `503`, `529`), redirect refusal (`302`), bad bodies, and scrubbing
  * - Real TCP connection-refused and real loopback timeout cancellation
  */
@@ -27,7 +27,6 @@ const ENVIRONMENT = ["CONNECTION_KEY", "TYPESAFE_API_URL"] as const;
 const savedEnvironment = ENVIRONMENT.map((name) => ({ name, maybeValue: Option.fromUndefinedOr(process.env[name]) }));
 
 const ORG = "example";
-const CALLER = { holder: "workflow:typesafe-contracts", organization: ORG };
 type Args = Record<string, unknown>;
 
 const first = <A>(list: ReadonlyArray<A>): A => Option.getOrThrow(Arr.head(list));
@@ -48,9 +47,6 @@ let connection: string;
 const action = (name: string, args: Args) => t.action(makeFunctionReference<"action", Args, unknown>(name), args);
 const query = (name: string, args: Args) => t.query(makeFunctionReference<"query", Args, unknown>(name), args);
 const grantOf = (permission: "read" | "classify", instance = MODEL) => ({ resourceType: "classifier", instance, permission });
-const granted = (grants: ReadonlyArray<Args>) =>
-  t.mutation(makeFunctionReference<"mutation", Args, unknown>("connection:allow"), { connection, ...CALLER, grants: [...grants] });
-const allow = (permission: "read" | "classify", instance = MODEL) => granted([grantOf(permission, instance)]);
 const connect = (changes: Args = {}) =>
   action("connection:connect", {
     organization: ORG,
@@ -60,9 +56,10 @@ const connect = (changes: Args = {}) =>
     ...changes,
   });
 const classify = (id = MODEL, overrides: Args = {}) =>
-  action("classifiers:classify", { connection, caller: CALLER, id, state: STATE, questions: QUESTIONS, ...overrides });
-const getModel = (id = MODEL) => action("classifiers:get", { connection, caller: CALLER, id });
-const listModels = () => action("classifiers:list", { connection, caller: CALLER, parent: {} });
+  action("classifiers:classify", { connection, organization: ORG, id, state: STATE, questions: QUESTIONS, ...overrides });
+const getModel = (id = MODEL) => action("classifiers:get", { connection, organization: ORG, id });
+const listModels = () => action("classifiers:list", { connection, organization: ORG, parent: {} });
+const resolveModel = (name = MODEL, overrides: Args = {}) => action("classifiers:resolve", { connection, organization: ORG, name, ...overrides });
 const accountStatus = async () => first(Schema.decodeUnknownSync(Accounts)(await query("connection:forOrganization", { organization: ORG }))).status;
 const stored = async (db: DatabaseReader) => Option.getOrThrow(Option.fromNullOr(await db.query("connections").withIndex("by_creation_time").unique()));
 
@@ -130,7 +127,6 @@ describe("sign-in, URL validation, and disconnect wire contracts", () => {
   });
 
   test("refuses non-HTTPS non-loopback TYPESAFE_API_URL before sending any HTTP request", async () => {
-    await allow("classify");
     for (const badUrl of ["http://api.typesafe.ai/v1", "http://127.0.0.1.evil.example/v1", "ftp://127.0.0.1:9999/v1", "not-a-valid-url"]) {
       process.env["TYPESAFE_API_URL"] = badUrl;
       expect(await connect()).toEqual({ status: "refused", reason: "connecting failed: TypeSafe model discovery is unavailable" });
@@ -165,7 +161,6 @@ describe("sign-in, URL validation, and disconnect wire contracts", () => {
 
 describe("classifier discovery, classification batching, and authorization contracts", () => {
   test("sends exact POST /v1/systemone headers and JSON body over loopback and decodes batched answers", async () => {
-    await allow("classify");
     const result = await classify();
     expect(result).toEqual({
       status: "classified",
@@ -192,57 +187,41 @@ describe("classifier discovery, classification batching, and authorization contr
     });
   });
 
-  test("lists and gets models over GET /v1/models, enforces pinned immutableId, and keeps mutations read-only", async () => {
+  test("lists and gets models over GET /v1/models, resolves immutable IDs, and keeps mutations read-only", async () => {
     fake.models = [MODEL, "jev-other"];
     await t.run(async ({ db }) => await db.patch((await stored(db))._id, { reach: ["*"] }));
-    await allow("read", "*");
 
     expect(await listModels()).toEqual({ status: "listed", resources: [{ id: MODEL }, { id: "jev-other" }] });
     expect(await getModel(MODEL)).toEqual({ status: "found", resource: { id: MODEL } });
     expect(await getModel("jev-missing")).toEqual({ status: "missing" });
     expect(fake.sent("GET", "/v1/models")).toHaveLength(3);
 
-    // Pinned grants restrict list/get/classify without extra HTTP on mismatched ids, and validate returned model.
+    // Resolve, read-only mutations, local capacity query, and connection:issue make zero HTTP requests.
     fake.seen = [];
-    await granted([
-      { ...grantOf("read"), immutableId: "jev-other" },
-      { ...grantOf("classify"), immutableId: "jev-other" },
-    ]);
-    expect(await getModel(MODEL)).toEqual({ status: "missing" });
-    expect(await classify(MODEL)).toEqual({ status: "refused", reason: "the grant is pinned to another model" });
-    expect(fake.seen).toEqual([]);
-
-    await granted([{ ...grantOf("classify"), immutableId: MODEL }]);
-    expect(await classify(MODEL)).toEqual({ status: "refused", reason: "TypeSafe answered with a model outside the grant" });
-    fake.classificationFixture = defaultClassificationFixture(MODEL);
-    expect(await classify(MODEL)).toMatchObject({ status: "classified", model: MODEL });
-
-    // Read-only mutations, local capacity query, and connection:issue make zero HTTP requests.
-    fake.seen = [];
-    expect(await action("classifiers:create", { connection, caller: CALLER, spec: {} })).toMatchObject({ status: "refused" });
-    expect(await action("classifiers:update", { connection, caller: CALLER, id: MODEL, changes: {} })).toMatchObject({ status: "refused" });
-    expect(await action("classifiers:remove", { connection, caller: CALLER, id: MODEL })).toMatchObject({ status: "refused" });
-    expect(await query("classifiers:capacity", { connection, caller: CALLER, id: MODEL, model: MODEL })).toEqual({ available: true, windows: [] });
+    expect(await resolveModel(MODEL)).toEqual({ status: "resolved", immutableId: MODEL });
+    expect(await resolveModel("jev-other")).toEqual({ status: "resolved", immutableId: "jev-other" });
+    expect(await action("classifiers:create", { connection, organization: ORG, spec: {} })).toMatchObject({ status: "refused" });
+    expect(await action("classifiers:update", { connection, organization: ORG, id: MODEL, changes: {} })).toMatchObject({ status: "refused" });
+    expect(await action("classifiers:remove", { connection, organization: ORG, id: MODEL })).toMatchObject({ status: "refused" });
+    expect(await query("classifiers:capacity", { connection, organization: ORG, id: MODEL, model: MODEL })).toEqual({ available: true, windows: [] });
     const job = { repository: { id: "r1", owner: "acme", name: "site" }, step: "deploy", ...wire('{"environment":null,"idToken":null}') };
-    expect(await action("connection:issue", { connection, caller: CALLER, grant: grantOf("classify"), job })).toEqual({
+    expect(await action("connection:issue", { connection, organization: ORG, grant: grantOf("classify"), job })).toEqual({
       status: "unavailable",
       reason: "TypeSafe classification runs through the connector",
     });
     expect(fake.seen).toEqual([]);
   });
 
-  test("gates read-only grants and out-of-reach models before making any HTTP call", async () => {
-    await allow("read");
-    expect(await classify()).toMatchObject({ status: "refused" });
-    await allow("classify", "*");
+  test("gates other organizations and out-of-reach models before making any HTTP call", async () => {
+    expect(await classify(MODEL, { organization: "other-org" })).toMatchObject({ status: "refused" });
     expect(await classify("jev-other")).toMatchObject({ status: "refused" });
+    expect(await resolveModel("jev-other")).toMatchObject({ status: "refused" });
     expect(fake.seen).toEqual([]);
   });
 });
 
 describe("HTTP error handling, redirects, network failures, timeouts, and credential scrubbing", () => {
   test("maps transient upstream failures and unknown-model 400s to unavailable without leaking secrets or expiring sign-in", async () => {
-    await allow("classify");
     for (const status of [408, 429, 500, 502, 503, 529]) {
       fake.answers.set("POST /v1/systemone", () => new Response(`${LEAK} ${API_KEY}`, { status }));
       const result = await classify();
@@ -260,7 +239,6 @@ describe("HTTP error handling, redirects, network failures, timeouts, and creden
   });
 
   test("maps non-transient refusals and invalid 200 replies without leaking upstream text or expiring sign-in", async () => {
-    await allow("classify");
     const INVALID_ANSWER = "TypeSafe returned an invalid answer for a classification question";
     const INVALID_RESPONSE = "TypeSafe returned an invalid response";
     const base = defaultClassificationFixture();
@@ -295,7 +273,6 @@ describe("HTTP error handling, redirects, network failures, timeouts, and creden
   });
 
   test("refuses a well-formed 200 classification response that echoes the API key", async () => {
-    await allow("classify");
     fake.classificationFixture = defaultClassificationFixture(API_KEY);
     const result = await classify();
     expect(result).toMatchObject({ status: "refused" });
@@ -304,7 +281,6 @@ describe("HTTP error handling, redirects, network failures, timeouts, and creden
 
   test("transitions account status to SignInExpired on HTTP 401 across classify, list, and get until reconnected", async () => {
     await t.run(async ({ db }) => await db.patch((await stored(db))._id, { reach: ["*"] }));
-    await granted([grantOf("read", "*"), grantOf("classify")]);
 
     for (const call of [() => classify(), () => getModel(), () => listModels()]) {
       fake.validKeys.delete(API_KEY);
@@ -322,7 +298,6 @@ describe("HTTP error handling, redirects, network failures, timeouts, and creden
 
   test("never follows HTTP 302 redirects or forwards the bearer key to a redirect target", async () => {
     await t.run(async ({ db }) => await db.patch((await stored(db))._id, { reach: ["*"] }));
-    await granted([grantOf("read", "*"), grantOf("classify")]);
     const redirectedRequests: Array<string> = [];
     const target = Bun.serve({
       hostname: "127.0.0.1",
@@ -353,7 +328,6 @@ describe("HTTP error handling, redirects, network failures, timeouts, and creden
 
   test("reports unreachable when the loopback port refuses TCP connections", async () => {
     await t.run(async ({ db }) => await db.patch((await stored(db))._id, { reach: ["*"] }));
-    await granted([grantOf("read", "*"), grantOf("classify")]);
     const closed = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
     const closedUrl = `${closed.url.origin}/v1`;
     await closed.stop(true);
@@ -388,11 +362,6 @@ describe("HTTP error handling, redirects, network failures, timeouts, and creden
         requested: [classifierResource],
       }),
     );
-    await localT.mutation(makeFunctionReference<"mutation", Args, unknown>("connection:allow"), {
-      connection: localConn,
-      ...CALLER,
-      grants: [grantOf("classify")],
-    });
 
     let release = () => {};
     const hold = new Promise<void>((resolve) => {
@@ -405,7 +374,7 @@ describe("HTTP error handling, redirects, network failures, timeouts, and creden
     try {
       const result = await localT.action(makeFunctionReference<"action", Args, unknown>("classifiers:classify"), {
         connection: localConn,
-        caller: CALLER,
+        organization: ORG,
         id: MODEL,
         state: STATE,
         questions: QUESTIONS,

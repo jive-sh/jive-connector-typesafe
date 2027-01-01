@@ -68,23 +68,23 @@ as `jev-latest`, on its own TypeSafe connector.
 
 ### Check access before choosing a model
 
-The organization server can check a workflow's access with a read-only Convex query. Pass the verified
-`caller` (holder and organization), the connection ID issued by this component, and the model selected by the workflow.
+The organization server authorizes callers before invoking the connector, and can check connection access with a
+read-only Convex query. Pass the organization, the connection ID issued by this component, and the model selected by
+the workflow.
 
 ```ts
 const capacity = await ctx.runQuery(components.classifierTypesafe.classifiers.capacity, {
   connection,
-  caller,
+  organization,
   id: binding.instance,
   model: "jev-latest",
 });
 ```
 
 The model must match the bound instance exactly. The query returns `null` for an invalid model ID, a mismatch,
-or a caller without permission to classify that model. A `read` grant alone only allows model discovery.
-The same connection reach, enabled resource type and pinned IDs apply as for classification.
+or a connection that does not belong to the organization, does not reach the model, or does not enable classifiers.
 
-An authorized caller receives `{ available: true, windows: [] }` or `{ available: false, windows: [] }` if the
+An allowed call receives `{ available: true, windows: [] }` or `{ available: false, windows: [] }` if the
 stored credential has expired. An empty list means the connector has no subscription data to report.
 The query keeps the key sealed and makes no network requests. It checks local access only. TypeSafe's
 [account model list](https://docs.typesafe.ai/api/list-models), key revocations, rate limits and outages
@@ -112,8 +112,8 @@ only a consumer that referenced its git branch needs to change:
 Keep the existing Convex mount, including any custom mount name.
 
 Upgrade the package on the same deployment with the same `CONNECTION_KEY`. Rows created before resource selection
-inherit only `classifier/classifier`. Their existing grants still control which callers can read and classify models within the connection’s existing reach.
-Keep their connection IDs, bindings and grants in place. The [jive-sh organization installation list](https://github.com/jive-sh/jive-sh-organization/blob/21abd7ac2350908f6e85de471639720f542fba6a/src/convex/installed.ts)
+inherit only `classifier/classifier`. Legacy rows in the deprecated `grants` table can be drained via
+`connection.clearGrants`. The [jive-sh organization installation list](https://github.com/jive-sh/jive-sh-organization/blob/21abd7ac2350908f6e85de471639720f542fba6a/src/convex/installed.ts)
 omits this connector. That configuration requires no migration for it.
 
 ## Verification

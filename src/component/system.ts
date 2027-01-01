@@ -6,8 +6,6 @@ import { classifierResource, credentialFor } from "./credential";
 import { classify, DEFAULT_TIMEOUT, failure, INVALID_KEY, models, TYPESAFE_API_URL } from "./typesafe";
 
 const readOnly = () => Effect.succeed({ status: "refused" as const, reason: "TypeSafe manages its own models" });
-export const acceptsId = (id: string, maybeImmutableIds: Option.Option<ReadonlyArray<string>>) =>
-  !Option.exists(maybeImmutableIds, (immutableIds) => !immutableIds.includes(id));
 
 /**
  * A connection's call. TypeSafe answers a missing or invalid key with HTTP 401, a key without permission with 403, and
@@ -58,21 +56,12 @@ export const typeSafeSystem = ({ apiUrl, timeout }: TypeSafeSystemOptions): Conn
       create: readOnly,
       update: readOnly,
       remove: readOnly,
-      list: ({ token, maybeImmutableIds }) =>
-        Effect.map(withKey(models(token, apiUrl(), timeout)), (available) => available.filter(({ id }) => acceptsId(id, maybeImmutableIds))),
-      get: Effect.fn("TypeSafe.getModel")(function* ({ token, id, maybeImmutableIds }) {
-        if (!acceptsId(id, maybeImmutableIds)) return { status: "missing" as const };
+      list: ({ token }) => withKey(models(token, apiUrl(), timeout)),
+      get: Effect.fn("TypeSafe.getModel")(function* ({ token, id }) {
         const available = yield* withKey(models(token, apiUrl(), timeout));
         return available.some((model) => model.id === id) ? { status: "found" as const, resource: { id } } : { status: "missing" as const };
       }),
-      classify: Effect.fn("TypeSafe.classifyModel")(function* (input) {
-        if (!acceptsId(input.id, input.maybeImmutableIds)) return yield* Effect.fail(failure("the grant is pinned to another model"));
-        const result = yield* withKey(classify({ ...input, apiUrl: apiUrl(), timeout }));
-        if (result.status === "classified" && !acceptsId(result.model, input.maybeImmutableIds)) {
-          return yield* Effect.fail(failure("TypeSafe answered with a model outside the grant"));
-        }
-        return result;
-      }),
+      classify: (input) => withKey(classify({ ...input, apiUrl: apiUrl(), timeout })),
     },
   },
 });

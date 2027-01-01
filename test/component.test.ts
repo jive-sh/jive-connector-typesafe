@@ -11,7 +11,7 @@ const modules = {
   "/convex/connection.ts": () => import("../src/component/connection"),
   "/convex/classifiers.ts": () => import("../src/component/classifiers"),
 };
-const caller = { holder: "workflow:skill-refinement", organization: "example" };
+const organization = "example";
 const key = "fake-typesafe-key-for-gate-test";
 const model = "jev-latest";
 type Args = Record<string, unknown>;
@@ -41,18 +41,18 @@ let requests: Array<Request>;
 const maybeOldConnectionKey = Option.fromUndefinedOr(process.env["CONNECTION_KEY"]);
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>;
 const action = (name: string, args: Args) => t.action(makeFunctionReference<"action", Args, unknown>(name), args);
+const mutation = (name: string, args: Args) => t.mutation(makeFunctionReference<"mutation", Args, unknown>(name), args);
 const query = (name: string, args: Args) => t.query(makeFunctionReference<"query", Args, unknown>(name), args);
-const granted = (grants: ReadonlyArray<Args>) =>
-  t.mutation(makeFunctionReference<"mutation", Args, unknown>("connection:allow"), { connection, ...caller, grants });
 const grantOf = (permission: "read" | "classify", instance = model) => ({ resourceType: "classifier", instance, permission });
-const allow = (permission: "read" | "classify", instance = model) => granted([grantOf(permission, instance)]);
 /** What the installing app is told of the model's capacity, or none for its null. */
-const capacity = async (overrides: Args = {}) => Option.fromNullOr(await query("classifiers:capacity", { connection, caller, id: model, model, ...overrides }));
+const capacity = async (overrides: Args = {}) =>
+  Option.fromNullOr(await query("classifiers:capacity", { connection, organization, id: model, model, ...overrides }));
 const available = { available: true, windows: [] };
-const classify = (id = model) => action("classifiers:classify", { connection, caller, id, state, questions });
+const classify = (id = model, overrides: Args = {}) => action("classifiers:classify", { connection, organization, id, state, questions, ...overrides });
+const resolve = (name = model, overrides: Args = {}) => action("classifiers:resolve", { connection, organization, name, ...overrides });
 const connect = (changes: Args = {}) =>
   action("connection:connect", {
-    organization: caller.organization,
+    organization,
     reach: [model],
     blob: key,
     requested: [classifierResource],
@@ -95,7 +95,7 @@ afterEach(() => {
   else process.env["CONNECTION_KEY"] = maybeOldConnectionKey.value;
 });
 
-test("sign-in reads the declared schema and rejects an unchecked selection before using the API key", async () => {
+test("sign-in reads the declared schema, options, and setup steps, and rejects an unchecked selection before using the API key", async () => {
   expect(await query("connection:schema", {})).toEqual([
     expect.objectContaining({
       provider: "classifier",
@@ -110,9 +110,11 @@ test("sign-in reads the declared schema and rejects an unchecked selection befor
       ],
     }),
   ]);
+  expect(await query("connection:options", {})).toEqual([]);
+  expect(await query("connection:setupSteps", {})).toEqual([]);
   const requested = [classifierResource];
   const plan = credentialFor({ requested });
-  const replacing = { connection, organization: caller.organization };
+  const replacing = { connection, organization };
   expect(await query("connection:request", { requested })).toMatchObject(plan);
   expect(await query("connection:request", { requested, replacing })).toMatchObject(plan);
   expect(await query("connection:request", { requested: [], replacing })).toMatchObject({ status: "refused" });
@@ -120,40 +122,28 @@ test("sign-in reads the declared schema and rejects an unchecked selection befor
   expect(requests).toEqual([]);
 });
 
-test("capacity checks the current classify grant without opening the key or contacting TypeSafe", async () => {
+test("capacity checks organization ownership and reach without opening the key or contacting TypeSafe", async () => {
   delete process.env["CONNECTION_KEY"];
-  expect(await capacity()).toEqual(Option.none());
-  await allow("read");
-  expect(await capacity()).toEqual(Option.none());
-  await allow("classify");
   expect(await capacity()).toEqual(Option.some(available));
   expect(await capacity({ model: "jev-other" })).toEqual(Option.none());
-  expect(await capacity({ id: "JEV-latest", model: "JEV-latest" })).toEqual(Option.none());
-  expect(await capacity({ caller: { ...caller, holder: "workflow:other" } })).toEqual(Option.none());
-  expect(await capacity({ caller: { ...caller, organization: "other" } })).toEqual(Option.none());
+  expect(await capacity({ id: "jev-other", model: "jev-other" })).toEqual(Option.none());
+  expect(await capacity({ organization: "other" })).toEqual(Option.none());
   expect(await capacity({ connection: "missing" })).toEqual(Option.none());
-  await allow("classify", "jev-other");
-  expect(await capacity()).toEqual(Option.none());
   expect(requests).toEqual([]);
 });
 
-test("capacity enforces the provider's model format, connection reach and immutable grants", async () => {
-  await granted([{ ...grantOf("classify"), immutableId: "jev-other" }]);
-  expect(await capacity()).toEqual(Option.none());
-  await granted([{ ...grantOf("classify"), immutableId: model }]);
-  expect(await capacity()).toEqual(Option.some(available));
-  await allow("classify", "*");
+test("capacity enforces the provider's model format and connection reach", async () => {
   expect(await capacity()).toEqual(Option.some(available));
   expect(await capacity({ id: "jev-other", model: "jev-other" })).toEqual(Option.none());
   await t.run(async ({ db }) => await db.patch((await stored(db))._id, { reach: ["*"] }));
-  for (const id of ["", "*", "jev/latest", "jev latest"]) {
+  expect(await capacity({ id: "jev-other", model: "jev-other" })).toEqual(Option.some(available));
+  for (const id of ["", "*", "jev/latest", "jev latest", "jev..latest"]) {
     expect(await capacity({ id, model: id })).toEqual(Option.none());
   }
   expect(requests).toEqual([]);
 });
 
 test("capacity distinguishes disabled classifiers from an expired connection", async () => {
-  await allow("classify");
   await t.run(async ({ db }) => await db.patch((await stored(db))._id, { resources: [] }));
   expect(await capacity()).toEqual(Option.none());
   const endsAt = async (expiresAt: number) =>
@@ -168,8 +158,7 @@ test("capacity distinguishes disabled classifiers from an expired connection", a
   expect(requests).toEqual([]);
 });
 
-test("opens the sealed key only after the grant and sends one batch to TypeSafe", async () => {
-  await allow("classify");
+test("opens the sealed key and sends one batch to TypeSafe", async () => {
   const row = await t.run(async ({ db }) => await stored(db));
   expect(row).toMatchObject({ sealed: expect.stringMatching(/./), resources: [classifierResource] });
   expect(JSON.stringify(row)).not.toContain(key);
@@ -199,16 +188,13 @@ test("opens the sealed key only after the grant and sends one batch to TypeSafe"
   });
 });
 
-test("read grants and models outside reach cannot call TypeSafe", async () => {
-  await allow("read");
-  expect(await classify()).toMatchObject({ status: "refused" });
-  await allow("classify", "*");
+test("other organizations and models outside reach cannot call TypeSafe", async () => {
+  expect(await classify(model, { organization: "other" })).toMatchObject({ status: "refused" });
   expect(await classify("jev-other")).toMatchObject({ status: "refused" });
   expect(requests).toEqual([]);
 });
 
-test("a legacy API key retains classifier coverage and the original model grant", async () => {
-  await allow("classify");
+test("a legacy API key retains classifier coverage and reach", async () => {
   await t.run(async ({ db }) => {
     const row = await stored(db);
     await db.replace(row._id, Struct.omit(row, ["resources"]));
@@ -219,7 +205,6 @@ test("a legacy API key retains classifier coverage and the original model grant"
 });
 
 test("maps upstream outages without returning upstream body text", async () => {
-  await allow("classify");
   for (const [status, text] of [
     [429, key],
     [503, key],
@@ -233,7 +218,6 @@ test("maps upstream outages without returning upstream body text", async () => {
 });
 
 test("a refusal to classify, and a reply Jive can't read, say so without TypeSafe's words", async () => {
-  await allow("classify");
   const { relevant, route } = fixture.answers;
   const INVALID = "TypeSafe returned an invalid answer for a classification question";
   for (const { answer, reason } of [
@@ -260,17 +244,15 @@ test("a refusal to classify, and a reply Jive can't read, say so without TypeSaf
 });
 
 test("a question named like a property every object has gets no answer it wasn't given", async () => {
-  await allow("classify");
   classifyResponse = () => Response.json({ ...fixture, answers: {} });
   const named = Object.fromEntries([["toString", questions.relevant]]);
-  expect(await action("classifiers:classify", { connection, caller, id: model, state, questions: named })).toEqual({
+  expect(await classify(model, { questions: named })).toEqual({
     status: "refused",
     reason: "TypeSafe returned an invalid answer for a classification question",
   });
 });
 
 test("TypeSafe out of reach leaves a classification unavailable", async () => {
-  await allow("classify");
   classifyResponse = () => {
     throw new Error(key);
   };
@@ -278,7 +260,6 @@ test("TypeSafe out of reach leaves a classification unavailable", async () => {
 });
 
 test("TypeSafe silent for 20 seconds leaves a classification unavailable", async () => {
-  await allow("classify");
   const { promise: asked, resolve: ask } = Promise.withResolvers<void>();
   fetchSpy.mockImplementation(
     Object.assign(
@@ -300,31 +281,52 @@ test("TypeSafe silent for 20 seconds leaves a classification unavailable", async
   }
 });
 
-test("a pinned grant allows only its model, asked for or answered", async () => {
-  await granted([
-    { ...grantOf("classify"), immutableId: "jev-other" },
-    { ...grantOf("read"), immutableId: "jev-other" },
-  ]);
-  expect(await classify()).toEqual({ status: "refused", reason: "the grant is pinned to another model" });
-  expect(await read()).toEqual({ status: "missing" });
+test("resolve returns the canonical model name as immutable ID after organization, reach, and enabled checks without opening the key", async () => {
+  delete process.env["CONNECTION_KEY"];
+  expect(await resolve()).toEqual({ status: "resolved", immutableId: model });
+  expect(await resolve("jev-other")).toMatchObject({ status: "refused", reason: expect.stringContaining("doesn't reach") });
+  expect(await resolve(model, { organization: "other" })).toEqual({ status: "refused", reason: "the connection doesn't exist" });
+  expect(await resolve("../bad")).toEqual({ status: "refused", reason: "that is no classifier id" });
+  await t.run(async ({ db }) => await db.patch((await stored(db))._id, { resources: [] }));
+  expect(await resolve()).toEqual({ status: "refused", reason: "Classifiers isn't enabled on this connection" });
   expect(requests).toEqual([]);
-  await granted([{ ...grantOf("classify"), immutableId: model }]);
-  expect(await classify()).toEqual({ status: "refused", reason: "TypeSafe answered with a model outside the grant" });
-  classifyResponse = () => Response.json({ ...fixture, model });
-  expect(await classify()).toMatchObject({ status: "classified", model });
+});
+
+test("clearGrants drains legacy grants rows in bounded batches", async () => {
+  expect(await mutation("connection:clearGrants", {})).toEqual({ deleted: 0, done: true });
+  await t.run(async ({ db }) => {
+    const { _id: connectionId } = await stored(db);
+    for (const index of Arr.range(1, 3)) {
+      await db.insert("grants", {
+        connection: connectionId,
+        holder: `workflow:holder-${index}`,
+        organization,
+        resourceType: "classifier",
+        instance: model,
+        permission: "classify",
+        names: "resource",
+      });
+    }
+  });
+  expect(await mutation("connection:clearGrants", { limit: 2 })).toEqual({ deleted: 2, done: false });
+  expect(await mutation("connection:clearGrants", { limit: 2 })).toEqual({ deleted: 1, done: true });
+  expect(await t.run(async ({ db }) => await db.query("grants").withIndex("by_creation_time").take(10))).toEqual([]);
+  expect(requests).toEqual([]);
 });
 
 test("models are read as TypeSafe lists them, and none can be changed", async () => {
-  const list = () => action("classifiers:list", { connection, caller, parent: {} });
+  const list = () => action("classifiers:list", { connection, organization, parent: {} });
   await t.run(async ({ db }) => await db.patch((await stored(db))._id, { reach: ["*"] }));
-  await allow("read", "*");
   expect(await list()).toEqual({ status: "listed", resources: [{ id: model }] });
   expect(await read()).toEqual({ status: "found", resource: { id: model } });
   modelsResponse = () => Response.json({ models: [{ name: "jev-other" }] });
   expect(await read()).toEqual({ status: "missing" });
   requests.length = 0;
   for (const [name, args] of Object.entries({ update: { id: model, changes: {} }, remove: { id: model } })) {
-    expect(await action(`classifiers:${name}`, { connection, caller, ...args })).toEqual({ status: "refused", reason: "TypeSafe manages its own models" });
+    expect(await action(`classifiers:${name}`, { connection, organization, ...args })).toEqual({
+      status: "refused",
+      reason: "TypeSafe manages its own models",
+    });
   }
   expect(requests).toEqual([]);
 });
@@ -344,7 +346,7 @@ test.each(
 });
 
 test("a connection ends only once TypeSafe no longer takes its key", async () => {
-  const disconnect = () => action("connection:disconnect", { connection, organization: caller.organization });
+  const disconnect = () => action("connection:disconnect", { connection, organization });
   expect(await disconnect()).toMatchObject({
     status: "refused",
     reason: expect.stringContaining("revoke the key in the TypeSafe console before disconnecting"),
@@ -356,16 +358,14 @@ test("a connection ends only once TypeSafe no longer takes its key", async () =>
 });
 
 test("no job gets the key", async () => {
-  await allow("classify");
   const job = { repository: { id: "r1", owner: "acme", name: "site" }, step: "deploy", ...wire('{"environment":null,"idToken":null}') };
-  expect(await action("connection:issue", { connection, caller, grant: grantOf("classify"), job })).toEqual({
+  expect(await action("connection:issue", { connection, organization, grant: grantOf("classify"), job })).toEqual({
     status: "unavailable",
     reason: "TypeSafe classification runs through the connector",
   });
 });
 
 test("the gate refuses a well-formed reply that echoes the key", async () => {
-  await allow("classify");
   classifyResponse = () => Response.json({ ...fixture, model: key });
   const result = await classify();
   expect(result).toMatchObject({ status: "refused" });
@@ -373,9 +373,8 @@ test("the gate refuses a well-formed reply that echoes the key", async () => {
 });
 
 const Accounts = Schema.Array(Schema.Struct({ status: Schema.Unknown }));
-const status = async () => first(Schema.decodeUnknownSync(Accounts)(await query("connection:forOrganization", { organization: caller.organization }))).status;
-const read = () => action("classifiers:get", { connection, caller, id: model });
-const allowBoth = () => granted([grantOf("read"), grantOf("classify")]);
+const status = async () => first(Schema.decodeUnknownSync(Accounts)(await query("connection:forOrganization", { organization }))).status;
+const read = () => action("classifiers:get", { connection, organization, id: model });
 
 test.each([
   {
@@ -393,7 +392,6 @@ test.each([
     call: read,
   },
 ])("the account's sign-in is expired once TypeSafe refuses the key on $name, until a new key is given", async ({ refuse, call }) => {
-  await allowBoth();
   expect(await status()).toEqual({ _tag: "Connected" });
   refuse();
   const answer = await call();
@@ -406,7 +404,6 @@ test.each([
 });
 
 test.each([403, 408, 429, 500, 529])("HTTP %i leaves the account connected", async (code) => {
-  await allowBoth();
   classifyResponse = () => new Response("", { status: code });
   modelsResponse = () => new Response("", { status: code });
   expect(await classify()).toMatchObject({ status: code === 403 ? "refused" : "unavailable" });
