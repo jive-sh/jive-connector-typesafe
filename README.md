@@ -127,3 +127,10 @@ classification wire serialization, redirect refusal (`302`), TCP unreachable and
 `401` sign-in expiry transitions, and refusing a reply that echoes the key. Its unit suites (`test/component.test.ts`,
 `test/credential.test.ts`) also cover capacity queries, fake-timer 20-second timeouts, and requested resource combinations
 for `credentialFor`. No test calls TypeSafe's live API.
+
+The HTTP tests also run `runConnectorConformance` from `jive-abstract-connector` against the real Convex component.
+They check resource selection, sealed storage, and rejection of calls from another organization or outside the
+connection's model reach before any HTTP request. The loopback server returns a reply containing the test key,
+then HTTP 403, 429, 503 and 401 responses. Only 401 expires the sign-in. After reconnecting, one test revokes the
+key on the loopback server and checks that disconnect succeeds. A second leaves the key active and checks that
+the shared suite reports the disconnect refusal and the account stays connected.

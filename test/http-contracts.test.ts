@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { makeFunctionReference } from "convex/server";
 import { convexTest, type TestConvex } from "convex-test";
-import { Array as Arr, Option, Record as Rec, Schema } from "effect";
-import { defineConnector } from "jive-abstract-connector";
+import { Array as Arr, Effect, Option, Record as Rec, Result, Schema } from "effect";
+import { defineConnector, runConnectorConformance } from "jive-abstract-connector";
 import { classifier } from "jive-resource-provider-classifier";
 import type { DatabaseReader } from "../src/component/_generated/server";
 import { classifierResource, credentialFor } from "../src/component/credential";
@@ -70,12 +70,15 @@ const restoreEnvironment = () => {
   }
 };
 
-beforeEach(async () => {
+beforeEach(() => {
   fake = new FakeTypeSafe();
   for (const name of ENVIRONMENT) delete process.env[name];
   process.env["CONNECTION_KEY"] = `1:${btoa(String.fromCharCode(...new Uint8Array(32).fill(11)))}`;
   process.env["TYPESAFE_API_URL"] = fake.address;
   t = convexTest(schema, modules);
+});
+
+const signIn = async () => {
   const result = await connect();
   connection = connectedAs(result);
   expect(JSON.stringify(result)).not.toContain(API_KEY);
@@ -86,15 +89,122 @@ beforeEach(async () => {
   expect(Rec.get(signInCall.headers, "authorization")).toEqual(Option.some(`Bearer ${API_KEY}`));
   expect(Rec.get(signInCall.headers, "content-type")).toEqual(Option.none());
   expect(Rec.get(signInCall.headers, "typesafe-danger-zone-long-context")).toEqual(Option.none());
+  return connection;
+};
+
+const startConnected = async () => {
+  await signIn();
   fake.seen = [];
-});
+};
 
 afterEach(async () => {
   await fake.stop();
   restoreEnvironment();
 });
 
+describe("TypeSafe API key conformance", () => {
+  const conformance = (keyAtDisconnect: "revoked" | "active") =>
+    runConnectorConformance({
+      backend: {
+        action: t.action.bind(t),
+        mutation: t.mutation.bind(t),
+        query: t.query.bind(t),
+        maybeStoredRows: Option.some(() => t.run(({ db }) => stored(db))),
+      },
+      httpCallCount: () => fake.seen.length,
+      secrets: () => [API_KEY, LEAK],
+      accountKinds: [
+        {
+          kind: "apiKey",
+          organization: ORG,
+          otherOrganization: "other-org",
+          requested: [classifierResource],
+          connect: signIn,
+          callProtectedResource: async (input) => {
+            const before = fake.sent("POST", "/v1/systemone").length;
+            const reply = await classify(MODEL, input);
+            if (input.organization === ORG) expect(fake.sent("POST", "/v1/systemone")).toHaveLength(before + 1);
+            return reply;
+          },
+          maybeOutOfReachCall: Option.some((input) => classify("jev-other", input)),
+          verifyAuthorizedCall: async (input) => {
+            const reply = await classify(MODEL, input);
+            expect(reply).toMatchObject({ status: "classified", model: "jev-version", answers: { relevant: 0.97 } });
+            expect(fake.sent("POST", "/v1/systemone")).toHaveLength(1);
+            return reply;
+          },
+          maybeSetupStep: Option.none(),
+          maybeSecretLeakCheck: Option.some({
+            triggerLeak: async () => {
+              fake.classificationFixture = defaultClassificationFixture(API_KEY);
+            },
+            restore: async () => {
+              fake.classificationFixture = defaultClassificationFixture();
+            },
+          }),
+          maybeExpiryFlow: Option.some({
+            nonExpiryErrors: [403, 429, 503].map((status) => ({
+              name: `HTTP ${status}`,
+              trigger: async () => {
+                fake.answers.set("POST /v1/systemone", () => Response.json({ error: `${LEAK} ${API_KEY}` }, { status }));
+              },
+              restore: async () => {
+                fake.answers.delete("POST /v1/systemone");
+              },
+            })),
+            triggerExpiry: async () => {
+              fake.validKeys.delete(API_KEY);
+            },
+            restoreAfterExpiry: async () => {
+              fake.validKeys.add(API_KEY);
+            },
+            reconnect: async () => {
+              const reconnected = connectedAs(await connect());
+              expect(reconnected).toBe(connection);
+              expect(await accountStatus()).toEqual({ _tag: "Connected" });
+              const before = fake.seen.length;
+              expect(await classify("jev-other")).toMatchObject({ status: "refused" });
+              expect(fake.seen.length).toBe(before);
+              const reply = await classify(MODEL);
+              expect(reply).toMatchObject({ status: "classified", model: "jev-version", answers: { relevant: 0.97 } });
+              expect(JSON.stringify(reply)).not.toContain(API_KEY);
+              expect(fake.seen.length).toBe(before + 1);
+              const call = Option.getOrThrow(Arr.last(fake.seen));
+              expect(Option.contains(Rec.get(call.headers, "authorization"), `Bearer ${API_KEY}`)).toBe(true);
+              // TypeSafe requires the owner to revoke the key outside the connector before disconnecting.
+              if (keyAtDisconnect === "revoked") fake.validKeys.delete(API_KEY);
+              return reconnected;
+            },
+          }),
+          maybeVerifyDisconnected: Option.some(async () => {
+            expect(await query("connection:status", { connection, organization: ORG })).toEqual({ status: "missing" });
+          }),
+        },
+      ],
+    });
+
+  test("checks the shared lifecycle through the real component and disconnects after revocation", async () => {
+    const report = await Effect.runPromise(conformance("revoked"));
+    expect(report).toEqual({ resourceTypesCount: 1, schemaProviders: [classifierResource.provider], verifiedAccountKinds: ["apiKey"] });
+    expect(fake.sent("GET", "/v1/models")).toHaveLength(3);
+  });
+
+  test("reports a disconnect refusal and keeps the connection when TypeSafe still accepts the key", async () => {
+    const result = await Effect.runPromise(Effect.result(conformance("active")));
+    expect(Result.isFailure(result)).toBe(true);
+    if (Result.isFailure(result)) {
+      expect(result.failure.step).toBe("accountKind:apiKey:disconnect");
+      expect(result.failure.reason).toContain("revoke the key in the TypeSafe console before disconnecting");
+      expect(result.failure.reason).not.toContain(API_KEY);
+    }
+    expect(fake.sent("GET", "/v1/models")).toHaveLength(3);
+    expect(await accountStatus()).toEqual({ _tag: "Connected" });
+  });
+});
+
 describe("sign-in, URL validation, and disconnect wire contracts", () => {
+  beforeEach(startConnected);
+
   test("validates schema and credential plan, rejects invalid keys locally, and seals the key on connect", async () => {
     const plan = credentialFor({ requested: [classifierResource] });
     expect(await query("connection:request", { requested: [classifierResource] })).toMatchObject(plan);
@@ -160,6 +270,8 @@ describe("sign-in, URL validation, and disconnect wire contracts", () => {
 });
 
 describe("classifier discovery, classification batching, and authorization contracts", () => {
+  beforeEach(startConnected);
+
   test("sends exact POST /v1/systemone headers and JSON body over loopback and decodes batched answers", async () => {
     const result = await classify();
     expect(result).toEqual({
@@ -221,6 +333,8 @@ describe("classifier discovery, classification batching, and authorization contr
 });
 
 describe("HTTP error handling, redirects, network failures, timeouts, and credential scrubbing", () => {
+  beforeEach(startConnected);
+
   test("maps HTTP 402 billing refusals to classifier unavailable without leaking upstream text, credentials, or expiring sign-in", async () => {
     fake.answers.set("POST /v1/systemone", () => Response.json({ error: `Insufficient credits for ${LEAK} (${API_KEY})` }, { status: 402 }));
     const result = await classify();
