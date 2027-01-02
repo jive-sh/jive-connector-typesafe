@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { Option } from "effect";
-import { connection, isSafeId } from "jive-abstract-connector";
-import { classifier } from "jive-resource-provider-classifier";
+import { connection } from "jive-abstract-connector";
+import { evaluateClassifierCapacity, parseClassifierCapacityTarget } from "../core/typesafe";
 import { internal } from "./_generated/api";
 import { query } from "./_generated/server";
 import { connector } from "./connector";
@@ -20,18 +20,14 @@ export const capacity = query({
     v.null(),
   ),
   handler: async (ctx, args): Promise<{ available: boolean; windows: [] } | void> => {
-    if (args.id !== args.model) return;
-    const type = classifier.resourceTypes.classifier;
-    const maybeParsed = Option.filter(type.id.parseId(args.id), isSafeId);
-    if (Option.isNone(maybeParsed)) return;
-    const parsed = maybeParsed.value;
+    const maybeTarget = parseClassifierCapacityTarget({ id: args.id, model: args.model });
+    if (Option.isNone(maybeTarget)) return;
     const access = await ctx.runQuery(internal.connection.sealedOf, {
       connection: args.connection,
       organization: args.organization,
-      checks: [{ resourceType: classifierResource.resourceType, reach: parsed.reach }],
+      checks: [{ resourceType: classifierResource.resourceType, reach: maybeTarget.value.reach }],
     });
     if (access.status !== "allowed") return;
-    const isOver = Option.exists(Option.fromNullOr(access.connection.expiresAt), (expiresAt) => expiresAt <= Date.now());
-    return { available: !isOver, windows: [] };
+    return evaluateClassifierCapacity({ maybeExpiresAt: Option.fromNullOr(access.connection.expiresAt), nowMs: Date.now() });
   },
 });

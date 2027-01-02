@@ -1,12 +1,13 @@
 import { Option } from "effect";
 import { defineConnector } from "jive-abstract-connector";
 import { classifier } from "jive-resource-provider-classifier";
+import { typeSafeApiUrlOf } from "../core/typesafe";
 import { typeSafeSystem } from "./system";
-import { DEFAULT_TIMEOUT, TYPESAFE_API_URL } from "./typesafe";
+import { DEFAULT_TIMEOUT } from "./typesafe";
 
 /** Unset, TypeSafe itself. Tests name a fake on this machine; any other address must be HTTPS. */
 const configured = typeSafeSystem({
-  apiUrl: () => Option.getOrElse(Option.fromUndefinedOr(process.env["TYPESAFE_API_URL"]), () => TYPESAFE_API_URL),
+  apiUrl: () => typeSafeApiUrlOf(Option.fromUndefinedOr(process.env["TYPESAFE_API_URL"])),
   timeout: DEFAULT_TIMEOUT,
 });
 

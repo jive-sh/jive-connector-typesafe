@@ -1,8 +1,9 @@
 import { type Duration, Effect, Option, Record as Rec, Schema } from "effect";
 import type { SystemFailure } from "jive-abstract-connector";
 import type { ClassificationResult, ClassifierQuestion } from "jive-resource-provider-classifier";
+import { TYPESAFE_PRODUCTION_API_URL } from "../core/typesafe";
 
-export const TYPESAFE_API_URL = "https://api.typesafe.ai/v1";
+export const TYPESAFE_API_URL = TYPESAFE_PRODUCTION_API_URL;
 export const DEFAULT_TIMEOUT: Duration.Input = "20 seconds";
 const Probability = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const ModelList = Schema.Struct({ models: Schema.Array(Schema.Struct({ name: Schema.String })) });
