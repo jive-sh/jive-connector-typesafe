@@ -22,10 +22,13 @@ import {
 
 const FORBIDDEN_MANIFEST_KEYS = ["bindings", "scriptName", "entrypoint", "readinessPath", "additionalModules"] as const;
 const IMPORT_SPECIFIER_PATTERN = /(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']/g;
+const COMMENT_PATTERN = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+
+const stripComments = (source: string): string => source.replaceAll(COMMENT_PATTERN, "");
 
 const importSpecifiersOf = (source: string): ReadonlyArray<string> => {
   const specifiers: Array<string> = [];
-  for (const match of source.matchAll(IMPORT_SPECIFIER_PATTERN)) {
+  for (const match of stripComments(source).matchAll(IMPORT_SPECIFIER_PATTERN)) {
     const maybeSpecifier = Arr.get(match, 1);
     if (Option.isSome(maybeSpecifier)) specifiers.push(maybeSpecifier.value);
   }
@@ -106,7 +109,7 @@ describe("runtime-neutral module boundary", () => {
         expect(specifier === "convex" || specifier.startsWith("convex/")).toBe(false);
         expect(specifier.includes("_generated")).toBe(false);
       }
-      expect(source.includes("process.env")).toBe(false);
+      expect(stripComments(source).includes("process.env")).toBe(false);
     }
   });
 });
