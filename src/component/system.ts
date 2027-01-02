@@ -2,6 +2,7 @@ import { type Duration, Effect, Option } from "effect";
 import { signInExpired, type ConnectorSystem, type SystemError, type SystemFailure } from "jive-abstract-connector";
 import { classifier } from "jive-resource-provider-classifier";
 import { typeSafeIdentity } from "../client/index";
+import { isValidTypeSafeApiKey } from "../core/typesafe";
 import { classifierResource, credentialFor } from "./credential";
 import { classify, DEFAULT_TIMEOUT, failure, INVALID_KEY, models, TYPESAFE_API_URL } from "./typesafe";
 
@@ -25,7 +26,7 @@ export const typeSafeSystem = ({ apiUrl, timeout }: TypeSafeSystemOptions): Conn
   legacyResources: [classifierResource],
   setupSteps: [],
   exchange: Effect.fn("TypeSafe.exchange")(function* ({ blob }) {
-    if (!/^[!-~]+$/.test(blob)) return yield* Effect.fail(failure("TypeSafe requires an API key", Option.some("credential")));
+    if (!isValidTypeSafeApiKey(blob)) return yield* Effect.fail(failure("TypeSafe requires an API key", Option.some("credential")));
     yield* models(blob, apiUrl(), timeout);
     // TypeSafe authenticates the key but has no account lookup. Fingerprint it for connector bookkeeping.
     const bytes = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(blob)));
